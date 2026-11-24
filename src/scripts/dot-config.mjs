@@ -20,7 +20,7 @@
  */
 
 import { MODULE_ID } from "./dot-common.mjs";
-import { DOT_FLAG, TIMINGS, UNITS, readInstances, hasPhysicalType } from "./dot.mjs";
+import { DOT_FLAG, TIMINGS, UNITS, SAVES, SAVE_EFFECTS, readInstances, hasPhysicalType } from "./dot.mjs";
 import { makeCollapsible } from "../common/sheet/collapse.mjs";
 
 /**
@@ -98,6 +98,42 @@ function instanceLabel(inst, index) {
 }
 
 /**
+ * The save row: save type, then DC and effect once a save is chosen. DESIGN-DOT.md §Saves
+ *
+ * @param {object} inst
+ * @returns {string}
+ */
+function saveRow(inst) {
+  const saveOptions = ["", ...SAVES]
+    .map((s) => {
+      const label = s ? game.i18n.localize(pf1.config.savingThrows[s]) : game.i18n.localize("BLD.DoT.SaveNone");
+      return `<option value="${s}"${inst.save === s ? " selected" : ""}>${esc(label)}</option>`;
+    })
+    .join("");
+
+  const effectOptions = SAVE_EFFECTS.map(
+    (e) =>
+      `<option value="${e}"${inst.saveEffect === e ? " selected" : ""}>${game.i18n.localize(`BLD.DoT.SaveEffect.${e}`)}</option>`
+  ).join("");
+
+  const details = inst.save
+    ? `<input type="text" class="bld-dot-dc" data-dot="saveDC" value="${esc(inst.saveDC)}"
+             placeholder="${esc(game.i18n.localize("BLD.DoT.SaveDCPlaceholder"))}" autocomplete="off" />
+        <span class="bld-dot-preview bld-dot-dc-preview"></span>
+        <select data-dot="saveEffect">${effectOptions}</select>`
+    : "";
+
+  return `<div class="form-group bld-dot-save-row">
+      <label>${game.i18n.localize("BLD.DoT.SaveLabel")}</label>
+      <div class="form-fields">
+        <select data-dot="save">${saveOptions}</select>
+        ${details}
+      </div>
+      ${inst.save ? `<p class="hint">${game.i18n.localize("BLD.DoT.SaveHint")}</p>` : ""}
+    </div>`;
+}
+
+/**
  * Build the panel for one instance. Only the active one is displayed; see `applyActive()`.
  *
  * @param {object} inst
@@ -164,11 +200,13 @@ async function instancePanel(inst, index) {
     </div>`
     }
 
+    ${healing ? "" : saveRow(inst)}
+
     ${
       // Damage reduction only ever acts on physical damage, so the chips are dead controls on an
       // energy or untyped instance. `normalize()` drops the stored values under the same test, so
-      // hiding the row never leaves one quietly in effect.
-      healing || !hasPhysicalType(inst.types)
+      // hiding the row never leaves one quietly in effect. A save card carries no material either.
+      healing || inst.save || !hasPhysicalType(inst.types)
         ? ""
         : `<div class="form-group bld-dot-bypass-row">
       <label>${game.i18n.localize("BLD.DoT.BypassLabel")}</label>
@@ -179,8 +217,8 @@ async function instancePanel(inst, index) {
 
     ${
       // Hardness, unlike DR, reduces energy damage too, so this stays available on every damage
-      // instance regardless of type.
-      healing
+      // instance regardless of type, unless a save card applies it.
+      healing || inst.save
         ? ""
         : `<div class="form-group bld-dot-ignore-row">
       <label>${game.i18n.localize("BLD.DoT.IgnoreLabel")}</label>
@@ -361,6 +399,9 @@ function wire(app, item, section) {
           unit: "round",
           timing: "turnEnd",
           onActivate: false,
+          save: "",
+          saveDC: "",
+          saveEffect: "half",
         },
       },
       { render: false }
@@ -384,9 +425,9 @@ function wire(app, item, section) {
         const value = el.type === "checkbox" ? el.checked : el.value;
         await save(id, key, value);
 
-        // Kind decides which controls exist at all, so it has to redraw. Everything else updates
-        // its own tab in place, which keeps the panel open and the caret where the user left it.
-        if (key === "kind") app.render();
+        // Kind and save decide which controls exist at all, so they redraw. Everything else
+        // updates its own tab in place, which keeps the panel open and the caret where it was.
+        if (key === "kind" || key === "save") app.render();
         else if (key === "enabled") tab?.classList.toggle("bld-dot-tab-disabled", !value);
       });
     }
@@ -427,6 +468,7 @@ function wire(app, item, section) {
     // take `@` references and both are easier to get right with the resolved value in view.
     livePreview(row, '[data-dot="formula"]', ".bld-dot-formula-preview", rollData);
     livePreview(row, '[data-dot="every"]', ".bld-dot-every-preview", rollData);
+    livePreview(row, '[data-dot="saveDC"]', ".bld-dot-dc-preview", rollData);
 
     // Delete, from the tab's own icon. stopPropagation keeps the tab from also switching to it.
     tab?.querySelector(".bld-dot-tab-delete")?.addEventListener("click", async (event) => {

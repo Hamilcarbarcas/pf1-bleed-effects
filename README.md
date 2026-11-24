@@ -131,6 +131,7 @@ The damage always lands on the creature **carrying** the item. This is for curse
 - **Damage Type** — the system's own damage-type picker, the same one an action's damage parts use.
 - **Counts As** — material and alignment penetration; only shown for physical damage. See below.
 - **Ignores → Hardness** — skip the target's hardness entirely.
+- **Save** – Fortitude, Reflex or Will, with a DC and whether a made save halves or negates the damage. Damage instances only: it posts a PF1 damage card instead of dealing the damage. See [Saving throws](#saving-throws).
 - **Every** — how often it fires: a number of rounds, minutes, hours or days. Defaults to every round. See [How often it fires](#how-often-it-fires).
 - **Applies On** — turn start, turn end, or an initiative count.
 - **Also when it goes live** — off by default; see [Ticking on activation](#ticking-on-activation).
@@ -206,6 +207,19 @@ The mitigation aside spells out immunity, DR, resistance, hardness and vulnerabi
 The dice are real rolls animated through **Dice So Nice**, coloured by damage type wherever DSN is configured for it.
 
 The card is public by default. Turn on **Owners-only chat cards** to whisper it to the creature's owners and the GM instead (see [Good to know](#good-to-know)).
+
+### Saving throws
+
+Give a damage instance a **Save** and it no longer lands on its own. On the tick it posts a normal PF1 damage card instead, the same card a spell with a save would post: the item, the creature as the card's target, each instance's roll and damage type, the total with PF1's **Apply** and **Apply Half** buttons, and the **Reflex DC 15** save button.
+
+- **DC** takes a formula, resolved against the item like the damage formula, with the same live preview. Dice aren't supported. Left blank or unusable, the button reads *DC ?*.
+- **Half or Negates** is written on the card. A save that negates drops the **Apply Half** button, since a made save leaves nothing to apply.
+- **With PF1 Roll Requests**, its automatic save request picks the card up like any spell card, with the creature as the request's target.
+- **Applying works exactly as on a spell card**, through whatever your table uses for that (PF1's buttons, its damage dialog, other modules). Vulnerability is left to that too, so the card lists the damage as rolled.
+- **Counts As and Ignores are hidden while a save is set.** PF1's card carries no material or alignment, so they would do nothing.
+- **One card per item, save, DC and effect.** Several instances on one item sharing them are one card and one save. Instances without a save on the same tick land as before, on their own card.
+
+The DC usually belongs to whoever is producing the effect, not the creature it's on. For an aura shared with **PF1 Auras**, give the aura a pass-on value (say `dc`, worked out from its own Hit Dice and Constitution) and set the DoT's DC to `@sourceInfo.dc`; every copy reads the emitter's number. A buff delivered by astora-mod's Buff Delivery reads its stamp the same way.
 
 ### API
 
@@ -373,6 +387,9 @@ time** and **burning** across the elapsed rounds instead of skipping them.
   its seven ticks across a week instead of running out of simulation budget
   inside the first half hour. Anything firing every round behaves exactly as it
   did before.
+- **Damage over time saves are rolled for you.** An instance with a save rolls
+  it each tick without the roll dialog, from the creature's save total, and a
+  made save halves or negates that tick. The warning counts how many were made.
 - One `applyDamage` per instance and a single GM-only card for the whole advance,
   however many rounds elapsed.
 

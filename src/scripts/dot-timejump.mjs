@@ -15,6 +15,7 @@
  * ============================================================ */
 
 import {
+  afterSave,
   collect,
   esc,
   isVulnerable,
@@ -22,6 +23,8 @@ import {
   reductionFor,
   rollInstance,
   roundSeconds,
+  saveDCFor,
+  savePasses,
   typeLabel,
 } from "./dot.mjs";
 import {
@@ -383,9 +386,23 @@ export async function previewSpan(actor, rounds, ceiling) {
         continue;
       }
 
-      const value = isVulnerable(actor, entry.inst.types) ? Math.floor(rolled * 1.5) : rolled;
+      let value = isVulnerable(actor, entry.inst.types) ? Math.floor(rolled * 1.5) : rolled;
+
+      // A save is rolled headless each tick and applied as the card's buttons would.
+      // DESIGN-DOT.md §Saves, time jump
+      if (entry.inst.save) {
+        const dc = saveDCFor(entry.item, entry.inst);
+        const mod = Number(actor.system?.attributes?.savingThrows?.[entry.inst.save]?.total) || 0;
+        const { total, natural } = await headlessSave(mod, 0);
+        const saved = savePasses(total, natural, dc) === true;
+        bucket.saves ??= { save: entry.inst.save, dc, made: 0, of: 0 };
+        bucket.saves.of += 1;
+        if (saved) bucket.saves.made += 1;
+        value = afterSave(value, entry.inst.saveEffect, saved);
+      }
+
       if (!memos.has(key)) memos.set(key, new Map());
-      const computed = reductionCached(actor, entry.inst, memos.get(key), value);
+      const computed = value > 0 ? reductionCached(actor, entry.inst, memos.get(key), value) : null;
 
       const cut = Number(computed?.options?.reduction) || 0;
       const applied = Math.max(0, value - cut);
@@ -407,7 +424,7 @@ export async function previewSpan(actor, rounds, ceiling) {
     if (damageTaken === 0 && currentHp >= maxHp && fireRound === Infinity) break;
   }
 
-  const buckets = [...totals.values()].filter((b) => b.applied > 0);
+  const buckets = [...totals.values()].filter((b) => b.applied > 0 || b.saves);
   if (!buckets.length && !bleedTotals.size && !fire) return null;
 
   const healingOnly = !bleedTotals.size && !fire && buckets.every((b) => b.entry.inst.kind === "healing");
@@ -466,9 +483,17 @@ function describe(preview) {
       return game.i18n.format("BLD.TimeJump.Healing", { item: item.name, formula: inst.formula });
     }
     const cut = b.reduction > 0 ? game.i18n.format("BLD.TimeJump.Reduced", { n: b.reduction }) : "";
+    const saves = b.saves
+      ? game.i18n.format("BLD.TimeJump.Saves", {
+          save: game.i18n.localize(pf1.config.savingThrows[b.saves.save] ?? b.saves.save),
+          dc: Number.isFinite(b.saves.dc) ? b.saves.dc : "?",
+          made: b.saves.made,
+          of: b.saves.of,
+        })
+      : "";
     return game.i18n.format("BLD.TimeJump.Damage", {
       item: item.name, formula: inst.formula, types: typeLabel(inst.types),
-    }) + cut;
+    }) + cut + saves;
   })).join("; ");
 }
 
@@ -532,6 +557,7 @@ async function commit(preview) {
         await actor.applyDamage(-bucket.applied, { item: bucket.entry.item });
         continue;
       }
+      if (!(bucket.raw > 0)) continue; // every save negated it
       const options = { ...(bucket.options ?? {}), reduction: bucket.reduction };
       await actor.applyDamage(bucket.raw, options);
     } catch (err) {

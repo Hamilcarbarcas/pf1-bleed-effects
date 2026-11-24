@@ -51,6 +51,13 @@ export const UNITS = /** @type {const} */ (["round", "minute", "hour", "day"]);
 /** Seconds per unit. The round is absent because it's `CONFIG.time.roundTime`, not a constant. */
 const UNIT_SECONDS = { minute: 60, hour: 3600, day: 86400 };
 
+/** Saving throws an instance can offer. Empty string = no save. */
+export const SAVES = /** @type {const} */ (["fort", "ref", "will"]);
+
+/** What a made save does to an instance's damage. */
+export const SAVE_EFFECTS = /** @type {const} */ (["half", "negates"]);
+
+
 /**
  * Per-combat cursor, so we can tell a forward turn change from a rewind and know who just finished.
  *
@@ -102,16 +109,24 @@ function normalize(id, raw = {}) {
   // read rather than on write, so switching a type back to something physical restores the chips
   // the user had already picked instead of quietly discarding their work.
   const stored = kind === "healing" ? [] : (Array.isArray(raw.bypass) ? raw.bypass.filter((t) => !!t) : []);
-  const bypass = hasPhysicalType(types) ? stored : [];
+  // A save posts a PF1 damage card, whose Apply buttons carry no material, so Counts As and
+  // Ignores are dropped on read while one is set (DESIGN-DOT.md §Saves).
+  const hasSave = kind !== "healing" && SAVES.includes(raw.save);
+  const bypass = hasPhysicalType(types) && !hasSave ? stored : [];
 
   // Hardness is deliberately *not* gated on damage type. Unlike DR it reduces any non-untyped
   // instance, energy included, so an acid tick against a construct meets it and needs a way past.
-  const ignoreHardness = kind === "healing" ? false : raw.ignoreHardness === true;
+  const ignoreHardness = kind === "healing" || hasSave ? false : raw.ignoreHardness === true;
 
   // An absent interval is one round, which is what every instance configured before intervals
   // existed was doing — so nothing stored changes behaviour by being read through this.
   const unit = UNITS.includes(raw.unit) ? raw.unit : "round";
   const every = String(raw.every ?? "").trim() || "1";
+
+  // Healing never offers a save; the stored fields are dropped on read, like bypass.
+  const save = hasSave ? raw.save : "";
+  const saveDC = String(raw.saveDC ?? "").trim();
+  const saveEffect = SAVE_EFFECTS.includes(raw.saveEffect) ? raw.saveEffect : "half";
 
   return {
     id,
@@ -126,7 +141,61 @@ function normalize(id, raw = {}) {
     unit,
     timing,
     onActivate: raw.onActivate === true,
+    save,
+    saveDC,
+    saveEffect,
   };
+}
+
+/**
+ * An instance's save DC, resolved against the item's roll data. Dice are not supported.
+ *
+ * @param {Item} item
+ * @param {object} inst
+ * @returns {number|null} - Null when blank or unusable.
+ */
+export function saveDCFor(item, inst) {
+  const raw = String(inst.saveDC ?? "").trim();
+  if (!raw) return null;
+
+  const plain = Number(raw);
+  if (Number.isFinite(plain)) return Math.floor(plain);
+
+  try {
+    const value = Roll.safeEval(Roll.replaceFormulaData(raw, item?.getRollData?.() ?? {}, { missing: 0 }));
+    if (Number.isFinite(value)) return Math.floor(value);
+  } catch (err) {
+    console.error(`${MODULE_ID} | DoT: "${raw}" is not a usable save DC on ${item?.name}`, err);
+  }
+  return null;
+}
+
+/**
+ * Whether a save result beats a DC. Natural 20 always passes and natural 1 always fails.
+ *
+ * @param {number} total
+ * @param {number|null} natural
+ * @param {number|null} dc
+ * @returns {boolean|null} - Null when there is no DC to judge against.
+ */
+export function savePasses(total, natural, dc) {
+  if (natural === 20) return true;
+  if (natural === 1) return false;
+  if (!Number.isFinite(dc)) return null;
+  return total >= dc;
+}
+
+/**
+ * The damage a row deals for a save outcome.
+ *
+ * @param {number} value
+ * @param {string} effect - "half" | "negates"
+ * @param {boolean} saved
+ * @returns {number}
+ */
+export function afterSave(value, effect, saved) {
+  if (!saved) return value;
+  return effect === "negates" ? 0 : Math.floor(value / 2);
 }
 
 /**
@@ -671,6 +740,145 @@ async function postCard(actor, results) {
 }
 
 /* -------------------------------------------- *
+ *  Saves
+ *
+ *  An instance with a save never lands on its own. It is rolled on the tick and posted as a PF1
+ *  action card: the system's own template, damage, Apply / Apply Half and save button, with the
+ *  carrier as the card's target. Everything that handles a spell's damage card handles this one,
+ *  pf1-roll-requests' automatic save request included. DESIGN-DOT.md §Saves
+ * -------------------------------------------- */
+
+/**
+ * The token a card targets for an actor, or null.
+ *
+ * @param {Actor} actor
+ * @returns {TokenDocument|null}
+ */
+function cardToken(actor) {
+  return actor.token ?? actor.getActiveTokens(false, true)[0] ?? null;
+}
+
+/**
+ * Roll every saving instance and group them: one card per source item, save, DC and effect.
+ * Values are the raw rolls; vulnerability is left to whatever applies the card, as for a spell.
+ *
+ * @param {Array<{item:Item, inst:object}>} entries
+ * @returns {Promise<object[]>}
+ */
+async function rollSaveGroups(entries) {
+  /** @type {Map<string, object>} */
+  const groups = new Map();
+
+  for (const { item, inst } of entries) {
+    const roll = await rollInstance(item, inst);
+    if (!roll) continue;
+
+    const dc = saveDCFor(item, inst);
+    const key = [item.id, inst.save, dc, inst.saveEffect].join("|");
+    if (!groups.has(key)) {
+      groups.set(key, { item, save: inst.save, dc, effect: inst.saveEffect, labels: [], rolls: [], types: [] });
+    }
+    const group = groups.get(key);
+    if (inst.label) group.labels.push(inst.label);
+    group.rolls.push(roll);
+    group.types.push(inst.types.length ? inst.types : ["untyped"]);
+  }
+
+  return [...groups.values()];
+}
+
+/**
+ * Post one save group as a PF1 action card.
+ *
+ * @param {Actor} actor
+ * @param {object} group
+ */
+async function postSaveCard(actor, group) {
+  const { item, save, dc, effect, rolls } = group;
+  const token = cardToken(actor);
+  const saveLabel = game.i18n.localize(pf1.config.savingThrows[save] ?? save);
+  const total = rolls.reduce((sum, r) => sum + Math.max(0, Math.floor(r.total || 0)), 0);
+  const nonlethal = group.types.every((t) => t.includes("nonlethal"));
+
+  const damageRows = rolls.map((roll, i) => ({
+    normal: {
+      inlineRoll: roll.toAnchor({ classes: ["inline-dsn-hidden"] }),
+      damageType: new pf1.models.action.DamagePartModel({ types: group.types[i] }),
+    },
+  }));
+
+  const summary = game.i18n.format("BLD.DoT.Save.Summary", {
+    save: saveLabel,
+    effect: game.i18n.localize(`BLD.DoT.SaveEffect.${effect}`).toLocaleLowerCase(),
+  });
+
+  const templateData = {
+    actor,
+    item: { _id: item.id, type: item.type },
+    tokenUuid: token?.uuid,
+    header: { image: item.img },
+    name: item.name,
+    description: `<p>${esc(summary)}</p>`,
+    targets: token ? [{ uuid: token.uuid, img: actor.img, actor }] : [],
+    hasSave: true,
+    save: {
+      dc,
+      type: save,
+      label: game.i18n.format("PF1.SavingThrowButtonLabel", {
+        type: saveLabel,
+        dc: Number.isFinite(dc) ? String(dc) : "?",
+      }),
+      gmSensitiveLabel: game.i18n.format("PF1.SavingThrowButtonLabelGMSensitive", { save: saveLabel }),
+    },
+    attacks: [
+      {
+        hasAttack: false,
+        hasDamage: true,
+        notesOnly: false,
+        hasCritConfirm: false,
+        hasCards: false,
+        isHealing: false,
+        nonlethal,
+        damage: {
+          flavor: group.labels.length ? group.labels.join(", ") : game.i18n.localize("PF1.Damage"),
+          total,
+          half: Math.floor(total / 2),
+        },
+        damageRows,
+        effectNotesHTML: "",
+      },
+    ],
+  };
+
+  let content = await renderTemplate("systems/pf1/templates/chat/attack-roll.hbs", templateData);
+
+  // A save that negates leaves nothing to halve.
+  if (effect === "negates") {
+    const tpl = document.createElement("template");
+    tpl.innerHTML = content;
+    for (const a of tpl.content.querySelectorAll('a[data-action="applyDamage"][data-ratio="0.5"]')) a.remove();
+    content = tpl.innerHTML;
+  }
+
+  await ChatMessage.create({
+    type: "action",
+    content,
+    rolls,
+    speaker: ChatMessage.getSpeaker({ actor, token }),
+    whisper: cardWhisper(actor),
+    system: {
+      actor: actor.uuid,
+      item: { id: item.id, name: item.name },
+      rolls: { attacks: [{ damage: rolls.map((r) => r.toJSON()) }] },
+      save: Number.isFinite(dc) ? { dc, type: save } : { type: save },
+      targets: token ? [token.uuid] : [],
+      config: { nonlethal },
+    },
+    flags: { [MODULE_ID]: { dotSave: true } },
+  });
+}
+
+/* -------------------------------------------- *
  *  Tick
  * -------------------------------------------- */
 
@@ -683,8 +891,11 @@ async function postCard(actor, results) {
 async function tick(actor, entries) {
   if (!entries.length) return;
   try {
-    const results = await resolve(actor, entries);
+    const results = await resolve(actor, entries.filter(({ inst }) => !inst.save));
     await postCard(actor, results);
+    for (const group of await rollSaveGroups(entries.filter(({ inst }) => !!inst.save))) {
+      await postSaveCard(actor, group);
+    }
   } catch (err) {
     console.error(`${MODULE_ID} | DoT: tick failed for ${actor?.name}`, err);
   }

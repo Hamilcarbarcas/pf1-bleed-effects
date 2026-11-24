@@ -34,6 +34,7 @@
 - The **Damage Over Time** section is hidden on items with no instances. Tick it under **Optional Sections** on the Advanced tab to show it (shared sheet kit 1.8.0).
 
 ### Added
+- **Damage over time can carry a saving throw.** A new **Save** row on damage instances takes Fortitude, Reflex or Will, a DC (a formula, with a live preview), and whether a made save halves or negates the damage. An instance with a save no longer lands on its own: on the tick it posts a normal PF1 damage card, with the creature as its target, PF1's **Apply** and **Apply Half** buttons (no Apply Half when the save negates) and the save button, so it is applied like any spell's damage and **PF1 Roll Requests** picks up its save. **Counts As** and **Ignores** are hidden while a save is set. When time passes outside combat, the save is rolled for each tick without the dialog.
 - **Extinguish.** Every burning card carries an Extinguish button: a full-round action, Reflex +4, rolled as a normal Reflex save (dialog, chat card, dice), once per turn on the creature's own turn (any time out of combat). A card then lists the fires the roll beats, with a **Put out** button that removes them; nothing goes out until it's clicked. With astora-mod's Action Tracker it asks first when the full-round action is gone, and spends it once the roll lands.
 - **Burning tooltip.** Hovering the burning condition on the sheet or token HUD lists each fire.
 - **`describe()` on the burning API**, listing each fire as plain data.
