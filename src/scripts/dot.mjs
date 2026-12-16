@@ -30,6 +30,7 @@
  * the message content has no child elements, so our card renders instead of a dice tray.
  */
 
+import { cleanTags, saveTagsFlag } from "../common/sheet/save-against.mjs";
 import {
   MODULE_ID,
   SETTING_PRIVATE_CARDS,
@@ -43,7 +44,13 @@ import {
 export const DOT_FLAG = "dot";
 
 /** Timing choices, in the order they're offered on the sheet. */
-export const TIMINGS = /** @type {const} */ (["turnStart", "turnEnd", "initiative"]);
+export const TIMINGS = /** @type {const} */ (["turnStart", "turnEnd", "initiative", "sourceTurnStart", "sourceTurnEnd"]);
+
+/**
+ * Timings that follow the turn of the creature that GAVE the effect, and the carrier's own timing
+ * each falls back to when that creature isn't in the combat. DESIGN-DOT.md §Source timings
+ */
+const SOURCE_FALLBACK = Object.freeze({ sourceTurnStart: "turnStart", sourceTurnEnd: "turnEnd" });
 
 /** Interval units, in the order they're offered on the sheet. */
 export const UNITS = /** @type {const} */ (["round", "minute", "hour", "day"]);
@@ -127,6 +134,8 @@ function normalize(id, raw = {}) {
   const save = hasSave ? raw.save : "";
   const saveDC = String(raw.saveDC ?? "").trim();
   const saveEffect = SAVE_EFFECTS.includes(raw.saveEffect) ? raw.saveEffect : "half";
+  // Save Against (poison, fire, ...), ids from Roll Requests' save provider. DESIGN-DOT.md §Saves
+  const saveTags = hasSave ? cleanTags(raw.saveTags) : [];
 
   return {
     id,
@@ -144,6 +153,7 @@ function normalize(id, raw = {}) {
     save,
     saveDC,
     saveEffect,
+    saveTags,
   };
 }
 
@@ -246,17 +256,59 @@ function recordedInitiative(item) {
 }
 
 /**
+ * The actor that gave an item its effect, by uuid, or null.
+ *
+ * Read from `@sourceInfo.sourceActorUuid` in the item's roll data: astora-mod's Buff Delivery
+ * stamps it on a delivered buff, and pf1-auras exposes it on every aura copy. Neither module is a
+ * dependency; without them nothing has a source and the source timings fall back.
+ *
+ * @param {Item} item
+ * @returns {string|null}
+ */
+export function sourceActorUuid(item) {
+  try {
+    const uuid = item?.getRollData?.()?.sourceInfo?.sourceActorUuid;
+    return typeof uuid === "string" && uuid ? uuid : null;
+  } catch (err) {
+    return null;
+  }
+}
+
+/**
+ * The combatant in a combat that gave an item its effect, or null.
+ *
+ * @param {Combat} combat
+ * @param {Item} item
+ * @returns {Combatant|null}
+ */
+function sourceCombatant(combat, item) {
+  const uuid = sourceActorUuid(item);
+  if (!uuid) return null;
+  return combat?.combatants?.find((c) => c.actor?.uuid === uuid) ?? null;
+}
+
+/**
  * The timing an instance actually fires on.
  *
  * `initiative` degrades to `turnStart` when there is no recorded count to compare against, which is
  * the common case for everything that isn't a buff activated mid-combat. Silently ticking on the
  * carrier's turn is a far better failure than an instance that never fires.
  *
+ * A source timing degrades the same way, to the carrier's own turn start or end, when the item has
+ * no source or its source isn't in the combat. Asked without a combat (the time-jump walk, the
+ * `trigger` API) it answers with the stored timing.
+ *
  * @param {Item} item
  * @param {object} inst
+ * @param {Combat|null} [combat]
  * @returns {string}
  */
-export function effectiveTiming(item, inst) {
+export function effectiveTiming(item, inst, combat = null) {
+  const fallback = SOURCE_FALLBACK[inst.timing];
+  if (fallback) {
+    if (!combat) return inst.timing;
+    return sourceCombatant(combat, item) ? inst.timing : fallback;
+  }
   if (inst.timing !== "initiative") return inst.timing;
   return recordedInitiative(item) === null ? "turnStart" : "initiative";
 }
@@ -401,15 +453,16 @@ export function dueNow(entries, now) {
  *
  * @param {Actor} actor
  * @param {string} timing
+ * @param {Combat|null} [combat] - Where source timings look for their source; see `effectiveTiming`.
  * @returns {Array<{item:Item, inst:object}>}
  */
-export function collect(actor, timing) {
+export function collect(actor, timing, combat = null) {
   const out = [];
   for (const item of actor?.items ?? []) {
     if (!isLive(item)) continue;
     for (const inst of readInstances(item)) {
       if (!inst.enabled || !inst.formula) continue;
-      if (effectiveTiming(item, inst) !== timing) continue;
+      if (effectiveTiming(item, inst, combat) !== timing) continue;
       out.push({ item, inst });
     }
   }
@@ -440,6 +493,25 @@ export async function rollInstance(item, inst) {
     console.error(`${MODULE_ID} | DoT: "${inst.formula}" failed to roll on ${item.name}`, err);
     return null;
   }
+}
+
+/**
+ * Roll an instance, or reuse the roll already made for it this tick.
+ *
+ * A source-timed tick rolls once for every carrier: copies of one aura, or of one delivered buff,
+ * share their item name and instance id, so that pair is the key. Without a cache every call rolls.
+ * The promise is cached rather than the roll so two callers can never both roll.
+ *
+ * @param {Item} item
+ * @param {object} inst
+ * @param {Map<string, Promise<Roll|null>>|null} cache
+ * @returns {Promise<Roll|null>}
+ */
+function rollFor(item, inst, cache) {
+  if (!cache) return rollInstance(item, inst);
+  const key = `${item.name}|${inst.id}`;
+  if (!cache.has(key)) cache.set(key, rollInstance(item, inst));
+  return cache.get(key);
 }
 
 /**
@@ -558,12 +630,12 @@ export function reductionFor(actor, value, instances, bypass, ignoreHardness = f
  * @param {Array<{item:Item, inst:object}>} entries
  * @returns {Promise<object[]>} - Per-bucket results, for the chat card.
  */
-async function resolve(actor, entries) {
+async function resolve(actor, entries, cache = null) {
   /** @type {Map<string, object>} */
   const buckets = new Map();
 
   for (const { item, inst } of entries) {
-    const roll = await rollInstance(item, inst);
+    const roll = await rollFor(item, inst, cache);
     if (!roll) continue;
 
     const rolled = Math.max(0, Math.floor(roll.total || 0));
@@ -739,6 +811,81 @@ async function postCard(actor, results) {
   });
 }
 
+/**
+ * Who a card for several carriers is whispered to: every carrier's owners, when private cards are on.
+ *
+ * @param {Actor[]} actors
+ * @returns {string[]}
+ */
+function whisperAll(actors) {
+  return [...new Set(actors.flatMap((a) => cardWhisper(a)))];
+}
+
+/**
+ * Post one card for a source-timed tick: the shared rolls once per source item, then a line for each
+ * carrier with what landed on it and why. DESIGN-DOT.md §Source timings
+ *
+ * @param {Actor} source
+ * @param {Array<{actor:Actor, results:object[]}>} carriers
+ */
+async function postSourceCard(source, carriers) {
+  /** @type {Map<string, {result:object, hits:Array<{actor:Actor, result:object}>}>} */
+  const blocks = new Map();
+  const rolls = new Set();
+
+  for (const { actor, results } of carriers) {
+    for (const result of results) {
+      if (!result.rows.length) continue;
+      const key = [result.item.name, result.kind, result.nonlethal, result.ignoreHardness, [...result.bypass].sort().join(",")].join("|");
+      let block = blocks.get(key);
+      if (!block) blocks.set(key, (block = { result, hits: [] }));
+      block.hits.push({ actor, result });
+      for (const roll of result.rolls) rolls.add(roll);
+    }
+  }
+  if (!blocks.size) return;
+
+  const html = [...blocks.values()].map(({ result, hits }) => {
+    const rows = result.rows
+      .map((row, index) => {
+        const label = row.inst.label || game.i18n.format("BLD.DoT.InstanceN", { n: index + 1 });
+        const types = typeLabel(row.inst.types);
+        return `<li class="bld-dot-row">
+          <span class="bld-dot-label">${esc(label)}</span>
+          <span class="bld-dot-roll" data-tooltip="${esc(row.roll.formula)}">${esc(row.roll.formula)}</span>
+          <span class="bld-dot-value">${row.rolled}</span>
+          ${types ? `<span class="bld-dot-types">${esc(types)}</span>` : ""}
+        </li>`;
+      })
+      .join("");
+
+    const key = result.kind === "healing" ? "BLD.DoT.Healed" : "BLD.DoT.Damaged";
+    const lines = hits
+      .map(({ actor, result: hit }) => {
+        const outcome =
+          hit.applied > 0 ? game.i18n.format(key, { total: hit.applied }) : game.i18n.localize("BLD.DoT.Negated");
+        return `<li class="bld-dot-hit"><strong>${esc(actor.name)}</strong> ${outcome} ${mitigationNote(hit)}</li>`;
+      })
+      .join("");
+
+    return `<div class="bld-dot-bucket bld-dot-${result.kind}">
+      <p class="bld-dot-source"><i class="fa-solid ${result.kind === "healing" ? "fa-heart-pulse" : "fa-hourglass-half"}"></i> ${esc(result.item.name)}</p>
+      <ul class="bld-dot-rows">${rows}</ul>
+      <ul class="bld-dot-hits">${lines}</ul>
+    </div>`;
+  });
+
+  await ChatMessage.create({
+    content: `<div class="bld-dot-card" data-tooltip-class="bld-tooltip">
+      <p class="bld-dot-title"><strong>${esc(source.name)}</strong></p>
+      ${html.join("")}
+    </div>`,
+    rolls: [...rolls],
+    speaker: ChatMessage.getSpeaker({ actor: source }),
+    whisper: whisperAll(carriers.map((c) => c.actor)),
+  });
+}
+
 /* -------------------------------------------- *
  *  Saves
  *
@@ -774,9 +921,9 @@ async function rollSaveGroups(entries) {
     if (!roll) continue;
 
     const dc = saveDCFor(item, inst);
-    const key = [item.id, inst.save, dc, inst.saveEffect].join("|");
+    const key = [item.id, inst.save, dc, inst.saveEffect, [...inst.saveTags].sort().join(",")].join("|");
     if (!groups.has(key)) {
-      groups.set(key, { item, save: inst.save, dc, effect: inst.saveEffect, labels: [], rolls: [], types: [] });
+      groups.set(key, { item, save: inst.save, dc, effect: inst.saveEffect, tags: inst.saveTags, labels: [], rolls: [], types: [] });
     }
     const group = groups.get(key);
     if (inst.label) group.labels.push(inst.label);
@@ -788,14 +935,72 @@ async function rollSaveGroups(entries) {
 }
 
 /**
+ * Roll the saving instances of a source-timed tick and group them across carriers: one card per
+ * source item name, save, DC and effect, each roll made once and every carrier a target.
+ *
+ * @param {Array<{actor:Actor, entries:Array<{item:Item, inst:object}>}>} carriers
+ * @param {Map} cache - Shared with the tick's other rolls.
+ * @returns {Promise<object[]>}
+ */
+async function rollSourceSaveGroups(carriers, cache) {
+  /** @type {Map<string, object>} */
+  const groups = new Map();
+
+  for (const { actor, entries } of carriers) {
+    for (const { item, inst } of entries) {
+      const roll = await rollFor(item, inst, cache);
+      if (!roll) continue;
+
+      const dc = saveDCFor(item, inst);
+      const key = [item.name, inst.save, dc, inst.saveEffect, [...inst.saveTags].sort().join(",")].join("|");
+      if (!groups.has(key)) {
+        groups.set(key, {
+          item,
+          save: inst.save,
+          dc,
+          effect: inst.saveEffect,
+          tags: inst.saveTags,
+          labels: [],
+          rolls: [],
+          types: [],
+          seen: new Set(),
+          actors: [],
+        });
+      }
+      const group = groups.get(key);
+      if (!group.seen.has(inst.id)) {
+        group.seen.add(inst.id);
+        if (inst.label) group.labels.push(inst.label);
+        group.rolls.push(roll);
+        group.types.push(inst.types.length ? inst.types : ["untyped"]);
+      }
+      if (!group.actors.includes(actor)) group.actors.push(actor);
+    }
+  }
+
+  return [...groups.values()];
+}
+
+/**
  * Post one save group as a PF1 action card.
  *
- * @param {Actor} actor
+ * A source-timed group carries every carrier, all of them targets on one card, which Roll Requests
+ * converts into one request with a row each. `system.actor` and `system.item` stay the first
+ * carrier's, so the system's own lookups resolve; the speaker is the source.
+ *
+ * @param {Actor|Actor[]} carriers
  * @param {object} group
+ * @param {object} [opts]
+ * @param {Actor} [opts.speaker] - Who the card is from, when not the (first) carrier.
  */
-async function postSaveCard(actor, group) {
+async function postSaveCard(carriers, group, { speaker = null } = {}) {
   const { item, save, dc, effect, rolls } = group;
+  const actors = Array.isArray(carriers) ? carriers : [carriers];
+  const actor = actors[0];
   const token = cardToken(actor);
+  const targetTokens = actors
+    .map((a) => ({ actor: a, token: cardToken(a) }))
+    .filter((entry) => !!entry.token);
   const saveLabel = game.i18n.localize(pf1.config.savingThrows[save] ?? save);
   const total = rolls.reduce((sum, r) => sum + Math.max(0, Math.floor(r.total || 0)), 0);
   const nonlethal = group.types.every((t) => t.includes("nonlethal"));
@@ -819,7 +1024,7 @@ async function postSaveCard(actor, group) {
     header: { image: item.img },
     name: item.name,
     description: `<p>${esc(summary)}</p>`,
-    targets: token ? [{ uuid: token.uuid, img: actor.img, actor }] : [],
+    targets: targetTokens.map((entry) => ({ uuid: entry.token.uuid, img: entry.actor.img, actor: entry.actor })),
     hasSave: true,
     save: {
       dc,
@@ -864,17 +1069,18 @@ async function postSaveCard(actor, group) {
     type: "action",
     content,
     rolls,
-    speaker: ChatMessage.getSpeaker({ actor, token }),
-    whisper: cardWhisper(actor),
+    speaker: speaker ? ChatMessage.getSpeaker({ actor: speaker }) : ChatMessage.getSpeaker({ actor, token }),
+    whisper: whisperAll(actors),
     system: {
       actor: actor.uuid,
       item: { id: item.id, name: item.name },
       rolls: { attacks: [{ damage: rolls.map((r) => r.toJSON()) }] },
       save: Number.isFinite(dc) ? { dc, type: save } : { type: save },
-      targets: token ? [token.uuid] : [],
+      targets: targetTokens.map((entry) => entry.token.uuid),
       config: { nonlethal },
     },
-    flags: { [MODULE_ID]: { dotSave: true } },
+    // Save Against rides the card, where the save button and Roll Requests' auto-save read it.
+    flags: { [MODULE_ID]: { dotSave: true }, ...saveTagsFlag(group.tags) },
   });
 }
 
@@ -911,7 +1117,75 @@ async function tick(actor, entries) {
 async function tickCombatant(combatant, timing, now) {
   const actor = combatant?.actor;
   if (!actor || combatant.isDefeated) return;
-  await tick(actor, dueNow(collect(actor, timing), now));
+  await tick(actor, dueNow(collect(actor, timing, combatant.combat ?? combatant.parent ?? null), now));
+}
+
+/**
+ * Everyone who could be carrying an effect sourced by a combatant: each combatant's actor and each
+ * actor with a token on the combat's scene, deduplicated. Defeated combatants are skipped, as they
+ * are for every other timing.
+ *
+ * @param {Combat} combat
+ * @returns {Actor[]}
+ */
+function carrierActors(combat) {
+  const out = new Map();
+  const defeated = new Set();
+  for (const combatant of combat.combatants) {
+    const actor = combatant.actor;
+    if (!actor) continue;
+    if (combatant.isDefeated) defeated.add(actor.uuid);
+    else out.set(actor.uuid, actor);
+  }
+  for (const token of combat.scene?.tokens ?? canvas.scene?.tokens ?? []) {
+    const actor = token.actor;
+    if (actor && !defeated.has(actor.uuid)) out.set(actor.uuid, actor);
+  }
+  return [...out.values()];
+}
+
+/**
+ * Tick every instance, on any carrier, that follows this combatant's turn: one roll per instance,
+ * one card for every carrier. DESIGN-DOT.md §Source timings
+ *
+ * The source ticks even when defeated: an effect outlasts the creature that gave it.
+ *
+ * @param {Combat} combat
+ * @param {Combatant|null} combatant - Whose turn it is (or was).
+ * @param {"sourceTurnStart"|"sourceTurnEnd"} timing
+ * @param {number} now - World time of the round this tick belongs to.
+ */
+async function tickSource(combat, combatant, timing, now) {
+  const source = combatant?.actor;
+  if (!source) return;
+
+  const carriers = [];
+  for (const actor of carrierActors(combat)) {
+    const entries = dueNow(collect(actor, timing, combat), now).filter(
+      ({ item }) => sourceActorUuid(item) === source.uuid
+    );
+    if (entries.length) carriers.push({ actor, entries });
+  }
+  if (!carriers.length) return;
+
+  const cache = new Map();
+  try {
+    const plain = [];
+    for (const { actor, entries } of carriers) {
+      const free = entries.filter(({ inst }) => !inst.save);
+      if (free.length) plain.push({ actor, results: await resolve(actor, free, cache) });
+    }
+    await postSourceCard(source, plain);
+
+    const saving = carriers
+      .map(({ actor, entries }) => ({ actor, entries: entries.filter(({ inst }) => !!inst.save) }))
+      .filter(({ entries }) => entries.length);
+    for (const group of await rollSourceSaveGroups(saving, cache)) {
+      await postSaveCard(group.actors, group, { speaker: source });
+    }
+  } catch (err) {
+    console.error(`${MODULE_ID} | DoT: source tick failed for ${source.name}`, err);
+  }
 }
 
 /**
@@ -941,7 +1215,7 @@ async function tickInitiative(combat, now) {
     if (!actor || combatant.isDefeated) continue;
 
     const due = [];
-    for (const entry of dueNow(collect(actor, "initiative"), now)) {
+    for (const entry of dueNow(collect(actor, "initiative", combat), now)) {
       const recorded = recordedInitiative(entry.item);
       if (recorded === null || current > recorded) continue;
 
@@ -1015,11 +1289,14 @@ async function onUpdateCombat(combat, changed, options) {
     if (!forward) return;
 
     if (groupKind !== "walk") {
-      await tickCombatant(combat.combatants.get(previous.combatantId) ?? null, "turnEnd", ending);
+      const ended = combat.combatants.get(previous.combatantId) ?? null;
+      await tickCombatant(ended, "turnEnd", ending);
+      await tickSource(combat, ended, "sourceTurnEnd", ending);
     }
   }
 
   await tickCombatant(combat.combatant ?? null, "turnStart", now);
+  await tickSource(combat, combat.combatant ?? null, "sourceTurnStart", now);
   await tickInitiative(combat, now);
 }
 
@@ -1041,6 +1318,7 @@ async function onGroupTurnEnd(combat, participants) {
   for (const combatant of participants ?? []) {
     if (combatant?.id === parked) continue;
     await tickCombatant(combatant, "turnEnd", ending);
+    await tickSource(combat, combatant, "sourceTurnEnd", ending);
   }
 }
 

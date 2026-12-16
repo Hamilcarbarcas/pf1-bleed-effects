@@ -251,6 +251,17 @@
   font-weight: bold;
 }
 
+/* Source-timed card: one line per creature hit by the shared roll. */
+.bld-dot-card .bld-dot-hits {
+  list-style: none;
+  margin: 2px 0 0;
+  padding: 0;
+}
+
+.bld-dot-card .bld-dot-hit {
+  margin: 1px 0;
+}
+
 /* Mitigation aside: "(5 DR; 2 resisted)" */
 .bld-dot-card .bld-dot-note {
   color: #6b6b6b;

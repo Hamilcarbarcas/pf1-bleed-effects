@@ -19,6 +19,7 @@
  * the sheet can't be left to serialize it.
  */
 
+import { buildSaveAgainstRow } from "../common/sheet/save-against.mjs";
 import { MODULE_ID } from "./dot-common.mjs";
 import { DOT_FLAG, TIMINGS, UNITS, SAVES, SAVE_EFFECTS, readInstances, hasPhysicalType } from "./dot.mjs";
 import { makeCollapsible } from "../common/sheet/collapse.mjs";
@@ -402,6 +403,7 @@ function wire(app, item, section) {
           save: "",
           saveDC: "",
           saveEffect: "half",
+          saveTags: [],
         },
       },
       { render: false }
@@ -469,6 +471,21 @@ function wire(app, item, section) {
     livePreview(row, '[data-dot="formula"]', ".bld-dot-formula-preview", rollData);
     livePreview(row, '[data-dot="every"]', ".bld-dot-every-preview", rollData);
     livePreview(row, '[data-dot="saveDC"]', ".bld-dot-dc-preview", rollData);
+
+    // Save Against, under the save row, when Roll Requests has a save provider.
+    if (inst.save) {
+      const against = buildSaveAgainstRow({
+        save: inst.save,
+        tags: inst.saveTags,
+        label: game.i18n.localize("BLD.DoT.SaveAgainst"),
+        title: `${game.i18n.localize("BLD.DoT.SaveAgainst")}: ${inst.label || item.name}`,
+        onChange: async (ids) => {
+          await save(id, "saveTags", ids);
+          app.render();
+        },
+      });
+      if (against) row.querySelector(".bld-dot-save-row")?.after(against);
+    }
 
     // Delete, from the tab's own icon. stopPropagation keeps the tab from also switching to it.
     tab?.querySelector(".bld-dot-tab-delete")?.addEventListener("click", async (event) => {

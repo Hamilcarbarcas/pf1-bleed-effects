@@ -133,7 +133,7 @@ The damage always lands on the creature **carrying** the item. This is for curse
 - **Ignores → Hardness** — skip the target's hardness entirely.
 - **Save** – Fortitude, Reflex or Will, with a DC and whether a made save halves or negates the damage. Damage instances only: it posts a PF1 damage card instead of dealing the damage. See [Saving throws](#saving-throws).
 - **Every** — how often it fires: a number of rounds, minutes, hours or days. Defaults to every round. See [How often it fires](#how-often-it-fires).
-- **Applies On** — turn start, turn end, or an initiative count.
+- **Applies On** — turn start, turn end, an initiative count, or the start or end of the source's turn.
 - **Also when it goes live** — off by default; see [Ticking on activation](#ticking-on-activation).
 
 Add as many instances as you like; each is configured and rolled independently. They're laid out as **tabs** — one per instance, plus a **+** to add another — the same as astora-mod's Buff Delivery section, so the two behave alike where they sit together on the Advanced tab. A tab is captioned by the instance's name (or *Instance 1*, *Instance 2*… until you give it one) and updates as you type. Untick **Enable** to park an instance without deleting it; its tab goes italic and greyed, and it stops firing.
@@ -178,7 +178,11 @@ The count takes a formula, so `@item.level` scales a schedule the way it scales 
 - **Turn end** — as the carrier's turn ends.
 - **Initiative count** — once per round, at the point in the initiative order the buff was *switched on* at. PF1 already stamps that count onto a buff's effect for duration purposes, and this reads the same one.
 
+- **Source's turn start** / **Source's turn end** — on the turn of the creature that *gave* the effect rather than the one carrying it: the owner of an aura shared by **PF1 Auras**, or the caster whose astora-mod Buff Delivery put the buff there. Every creature carrying that effect is hit at once, with one roll and one card.
+
 **Initiative falls back to turn start** wherever there's no count to use — an equipped weapon, a feature, or a buff switched on outside combat, none of which have one. Rather than never firing, it behaves as turn start for that carrier.
+
+**The source's turn falls back to the carrier's own** turn start or end when the item has no source (it wasn't shared or delivered), or its source isn't in the combat. A source that has been defeated still ticks when the tracker reaches its turn: the effect outlasts it.
 
 Ticks need turn structure, so **nothing fires outside combat**. An item configured with a DoT sits dormant until a combat is running, the same as burning.
 
@@ -204,6 +208,8 @@ One chat card per creature per tick, listing each instance with its formula and 
 
 The mitigation aside spells out immunity, DR, resistance, hardness and vulnerability, so a reduced number never looks like a miscalculation. One card rather than one per instance keeps the chat log manageable — a bloated log is a real source of UI lag.
 
+A tick on the **source's turn** posts one card from the source instead: each instance's roll once, then a line for every creature it hit with what landed on that creature. Each creature still meets the roll with its own DR, resistance and vulnerability.
+
 The dice are real rolls animated through **Dice So Nice**, coloured by damage type wherever DSN is configured for it.
 
 The card is public by default. Turn on **Owners-only chat cards** to whisper it to the creature's owners and the GM instead (see [Good to know](#good-to-know)).
@@ -214,10 +220,12 @@ Give a damage instance a **Save** and it no longer lands on its own. On the tick
 
 - **DC** takes a formula, resolved against the item like the damage formula, with the same live preview. Dice aren't supported. Left blank or unusable, the button reads *DC ?*.
 - **Half or Negates** is written on the card. A save that negates drops the **Apply Half** button, since a made save leaves nothing to apply.
+- **Save Against** (with a module that provides save categories, such as astora-mod, and PF1 Roll Requests) says what the save is against: poison, fire, and so on. The card carries them, so the save button and the automatic save request apply bonuses against them. Instances with different Save Against are separate cards.
 - **With PF1 Roll Requests**, its automatic save request picks the card up like any spell card, with the creature as the request's target.
 - **Applying works exactly as on a spell card**, through whatever your table uses for that (PF1's buttons, its damage dialog, other modules). Vulnerability is left to that too, so the card lists the damage as rolled.
 - **Counts As and Ignores are hidden while a save is set.** PF1's card carries no material or alignment, so they would do nothing.
-- **One card per item, save, DC and effect.** Several instances on one item sharing them are one card and one save. Instances without a save on the same tick land as before, on their own card.
+- **One card per item, save, DC, effect and Save Against.** Several instances on one item sharing them are one card and one save. Instances without a save on the same tick land as before, on their own card.
+- **On the source's turn**, everyone carrying the effect is a target on the same card, like a spell's area: one damage roll, and with Roll Requests one save request with a row per creature.
 
 The DC usually belongs to whoever is producing the effect, not the creature it's on. For an aura shared with **PF1 Auras**, give the aura a pass-on value (say `dc`, worked out from its own Hit Dice and Constitution) and set the DoT's DC to `@sourceInfo.dc`; every copy reads the emitter's number. A buff delivered by astora-mod's Buff Delivery reads its stamp the same way.
 

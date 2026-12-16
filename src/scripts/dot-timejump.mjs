@@ -50,7 +50,7 @@ import { healingRefusedBy } from "./dot-common.mjs";
 const MODULE_ID = "pf1-bleed-effects";
 
 /** Timings that all collapse to "once per round" when there is no turn order. */
-const TIMINGS = ["turnStart", "turnEnd", "initiative"];
+const TIMINGS = ["turnStart", "turnEnd", "initiative", "sourceTurnStart", "sourceTurnEnd"];
 
 /* -------------------------------------------- *
  *  Instance lifetime
@@ -82,8 +82,8 @@ function roundsRemaining(item) {
 /**
  * Every live instance on an actor, with how long each lasts.
  *
- * Out of combat there is no turn order, so all three timings mean "once this
- * round" and are gathered together.
+ * Out of combat there is no turn order, so every timing (the source's turn
+ * included) means "once this round" and they are gathered together.
  *
  * @param {Actor} actor
  * @returns {Array<{item:Item, inst:object, life:number}>}

@@ -27,6 +27,10 @@ import {
   cardWhisper,
 } from "./dot-common.mjs";
 import { resolveFormula } from "./bleed.mjs";
+import { saveTagRollOptions } from "../common/sheet/save-against.mjs";
+
+/** Save Against for every burning save: catching fire and putting it out are both against fire. */
+const FIRE_TAGS = ["fire"];
 
 const CONDITION_ID = "burning";
 const FLAG_KEY = "burning"; // { instances: Instance[] }
@@ -767,6 +771,7 @@ async function requestFreeSave(actor, tokenDoc) {
   await game.pf1RollRequests.createRequest({
     type: "save",
     key: "ref",
+    tags: FIRE_TAGS,
     dc: DEFAULT_DC,
     mode: "targeted",
     showDC: true,
@@ -945,7 +950,11 @@ async function onFreeSaveClick(button) {
   const dc = Number(button.dataset.dc) || DEFAULT_DC;
   let msg;
   try {
-    msg = await actor.rollSavingThrow("ref", { dc, skipDialog: !actor.hasPlayerOwner });
+    msg = await actor.rollSavingThrow("ref", {
+      dc,
+      skipDialog: !actor.hasPlayerOwner,
+      ...saveTagRollOptions("ref", FIRE_TAGS),
+    });
   } catch (err) {
     console.error(`${MODULE_ID} | Reflex save failed to roll`, err);
   }
@@ -1071,7 +1080,11 @@ async function onExtinguishClick(button) {
 
   let msg;
   try {
-    msg = await actor.rollSavingThrow("ref", { skipDialog: false, pf1BurningExtinguish: true });
+    msg = await actor.rollSavingThrow("ref", {
+      skipDialog: false,
+      pf1BurningExtinguish: true,
+      ...saveTagRollOptions("ref", FIRE_TAGS),
+    });
   } catch (err) {
     console.error(`${MODULE_ID} | Extinguish save failed to roll`, err);
   }
