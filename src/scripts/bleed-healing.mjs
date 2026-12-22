@@ -135,7 +135,7 @@ Hooks.once("init", () => {
  * Fires from `ActorPF#applyDamage()` only — see the note at the top of this file for why that is
  * exactly the line between healing and hand-editing a hit point total.
  */
-Hooks.on("pf1ApplyDamage", (actor, options) => {
+Hooks.on("pf1.damage.configure", (actor, options) => {
   if (!enabled()) return;
   if (!(actor instanceof Actor)) return;
 

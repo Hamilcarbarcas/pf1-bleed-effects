@@ -10,8 +10,8 @@
   ],
   "version": "0.0.0",
   "compatibility": {
-    "minimum": "13",
-    "verified": "13"
+    "minimum": "14",
+    "verified": "14.371"
   },
   "relationships": {
     "systems": [
@@ -19,7 +19,7 @@
         "id": "pf1",
         "type": "system",
         "compatibility": {
-          "minimum": "11"
+          "minimum": "12.0"
         }
       }
     ],

@@ -680,7 +680,7 @@ Hooks.on("updateCombat", onUpdateCombat);
  * stored the status outlives the buff's effect and PF1 never reports the condition as having
  * turned off. If nothing is stored, the guard below returns anyway.
  */
-Hooks.on("pf1ToggleActorCondition", async (actor, conditionId, state) => {
+Hooks.on("pf1.condition", async (actor, conditionId, state) => {
   if (state || conditionId !== CONDITION_ID) return; // only when bleed turns OFF
   if (!actor?.isOwner) return;
   if (!actor.getFlag(MODULE_ID, FLAG_KEY)?.length) return;
@@ -701,19 +701,19 @@ Hooks.on("pf1ToggleActorCondition", async (actor, conditionId, state) => {
  * point of the mode is a bleed that is still there after the buff has gone, which nothing derived
  * can express. A wound the arrow made doesn't close when the arrow comes out.
  *
- * Two guards keep it from misfiring. `pf1ToggleActorBuff` is called on *every* client, so only the
+ * Two guards keep it from misfiring. `pf1.item.toggle` is called on *every* client, so only the
  * active GM writes; and the entry records which buff stamped it, so re-activating the same buff
  * doesn't inflict a second wound while the first is still open.
  *
- * @param {Actor} actor
- * @param {Item} item
+ * @param {Item} item - Of any type with an on and off state.
  * @param {boolean} state
  */
-Hooks.on("pf1ToggleActorBuff", async (actor, item, state) => {
+Hooks.on("pf1.item.toggle", async (item, state) => {
+  const actor = item.actor;
   if (!state || !isActiveGM() || !actor) return;
   // Read the buff's own Conditions rather than the actor's statuses: this hook fires from the
   // buff's update, and whether its condition effect has been created yet is not ours to assume.
-  if (!item?.system.conditions?.includes(CONDITION_ID)) return;
+  if (item.type !== "buff" || !item.system.conditions?.has(CONDITION_ID)) return;
 
   const config = buffBleedConfig(item);
   if (!config?.persists) return;

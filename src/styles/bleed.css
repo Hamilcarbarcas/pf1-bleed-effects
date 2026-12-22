@@ -56,18 +56,21 @@
   white-space: nowrap;
 }
 
+/* The rows sit in the tab as if each were its own. */
+.pf1-bleed-buff-rows,
+.pf1-bleed-buff-rows > div {
+  display: contents;
+}
+
 /* Buff sheet configuration rows. The hint wraps under the fields rather than widening the
    sheet's form-fields row.
 
-   The colour is explicit and not inherited. PF1's V1 item sheets don't use `.hint` anywhere of
-   their own, so there is no sheet-level styling for it to pick up — left alone it lands on
-   whatever generic rule happens to win, which came out near-white on the sheet's beige. Same
-   token (and literal fallback) as pf1-critical-effects' section on this very tab. No `opacity`:
-   the muted look is the colour's job, and dimming a correct colour only washes it out again. */
+   Same color token as pf1-critical-effects' section on this tab. No `opacity`: the color already
+   makes it muted. */
 .pf1-bleed-buff-config .hint {
   flex: 0 0 100%;
   margin: 0.15em 0 0;
-  color: var(--color-text-dark-secondary, #4b4a44);
+  color: var(--color-text-secondary);
   font-size: 0.85em;
   line-height: 1.25;
   white-space: normal;

@@ -14,8 +14,7 @@
  *    configured instance reads exactly like a damage part on an action.
  *
  * Values are written with explicit `item.update()` calls on change rather than by naming inputs
- * `flags.…` and letting the sheet's own submission carry them (which is what the buff bleed/burning
- * rows do). A keyed collection with add and delete buttons has no fixed set of inputs to declare, so
+ * `flags.…` and letting the sheet's own submission carry them. A keyed collection with add and delete buttons has no fixed set of inputs to declare, so
  * the sheet can't be left to serialize it.
  */
 
@@ -23,26 +22,12 @@ import { buildSaveAgainstRow } from "../common/sheet/save-against.mjs";
 import { MODULE_ID } from "./dot-common.mjs";
 import { DOT_FLAG, TIMINGS, UNITS, SAVES, SAVE_EFFECTS, readInstances, hasPhysicalType } from "./dot.mjs";
 import { makeCollapsible } from "../common/sheet/collapse.mjs";
+import { registerSheetSection } from "../common/sheet/inject.mjs";
 
-/**
- * De-dup class. Deliberately specific to this feature: a generic name would make our "remove what we
- * added last render" sweep delete another module's section.
- */
 const SECTION_CLASS = "bld-dot-section";
 
 /** Path to one instance's stored data. */
 const path = (id, key) => `flags.${MODULE_ID}.${DOT_FLAG}.instances.${id}${key ? `.${key}` : ""}`;
-
-/**
- * Normalize a render hook's html argument (jQuery or element) to an element.
- *
- * @param {JQuery|HTMLElement} html
- * @returns {HTMLElement|null}
- */
-function rootOf(html) {
-  if (html instanceof HTMLElement) return html;
-  return html?.[0] ?? null;
-}
 
 /**
  * Escape a value for safe interpolation into an attribute or text node.
@@ -84,7 +69,7 @@ function bypassChoices() {
  */
 async function typeChips(types) {
   const damage = new pf1.models.action.DamagePartModel({ types: types?.length ? types : [] });
-  return renderTemplate("systems/pf1/templates/internal/damage-type-visual.hbs", { damage });
+  return foundry.applications.handlebars.renderTemplate("systems/pf1/templates/internal/damage-type-visual.hbs", { damage });
 }
 
 /**
@@ -107,7 +92,7 @@ function instanceLabel(inst, index) {
 function saveRow(inst) {
   const saveOptions = ["", ...SAVES]
     .map((s) => {
-      const label = s ? game.i18n.localize(pf1.config.savingThrows[s]) : game.i18n.localize("BLD.DoT.SaveNone");
+      const label = s ? game.i18n.localize(pf1.config.savingThrows[s]?.label ?? s) : game.i18n.localize("BLD.DoT.SaveNone");
       return `<option value="${s}"${inst.save === s ? " selected" : ""}>${esc(label)}</option>`;
     })
     .join("");
@@ -409,7 +394,7 @@ function wire(app, item, section) {
       { render: false }
     );
     app._bldDotActive = id;
-    app.render();
+    SECTION.refresh(app);
   });
 
   for (const row of section.querySelectorAll(".bld-dot-panel")) {
@@ -429,7 +414,7 @@ function wire(app, item, section) {
 
         // Kind and save decide which controls exist at all, so they redraw. Everything else
         // updates its own tab in place, which keeps the panel open and the caret where it was.
-        if (key === "kind" || key === "save") app.render();
+        if (key === "kind" || key === "save") SECTION.refresh(app);
         else if (key === "enabled") tab?.classList.toggle("bld-dot-tab-disabled", !value);
       });
     }
@@ -448,8 +433,8 @@ function wire(app, item, section) {
       event.preventDefault();
       const selector = new pf1.applications.DamageTypeSelector(item, path(id, "types"), new Set(inst.types), {
         updateCallback: async (types) => {
-          await save(id, "types", types);
-          app.render();
+          await save(id, "types", [...types]);
+          SECTION.refresh(app);
         },
       });
       selector.render(true);
@@ -481,7 +466,7 @@ function wire(app, item, section) {
         title: `${game.i18n.localize("BLD.DoT.SaveAgainst")}: ${inst.label || item.name}`,
         onChange: async (ids) => {
           await save(id, "saveTags", ids);
-          app.render();
+          SECTION.refresh(app);
         },
       });
       if (against) row.querySelector(".bld-dot-save-row")?.after(against);
@@ -499,10 +484,10 @@ function wire(app, item, section) {
         modal: true,
       });
       if (!ok) return;
-      await item.update({ [`flags.${MODULE_ID}.${DOT_FLAG}.instances.-=${id}`]: null }, { render: false });
+      await item.update({ [path(id)]: _del }, { render: false });
       // Let the next pass fall back to the first surviving instance.
       if (app._bldDotActive === id) app._bldDotActive = null;
-      app.render();
+      SECTION.refresh(app);
     });
   }
 
@@ -514,42 +499,25 @@ function wire(app, item, section) {
  * -------------------------------------------- */
 
 /**
- * Insert the section into an item sheet's Advanced tab.
- *
- * Appended to the end of the tab rather than anchored against a neighbour: buff-delivery and
- * pf1-defense-manager both position themselves relative to each other, and adding a third module to
- * that negotiation makes the resulting order depend on hook registration order. Last is predictable.
- *
- * @param {Application} app
- * @param {JQuery|HTMLElement} html
+ * The end of the Advanced tab. Every item type with that tab gets it; the kit skips the others.
  */
-async function onRenderItemSheet(app, html) {
-  const root = rootOf(html);
-  const item = app.item ?? app.document;
-  if (!root || !item) return;
+const SECTION = registerSheetSection({
+  id: `${MODULE_ID}.dot`,
+  host: "item",
+  part: "advanced",
+  render: (app) => buildSection(app.document),
+  activate: (app, section) => {
+    const item = app.document;
+    wire(app, item, section);
 
-  // Our own section from a previous render of this sheet, if the DOM was reused.
-  for (const stale of root.querySelectorAll(`.${SECTION_CLASS}`)) stale.remove();
-
-  const tab = root.querySelector('.tab[data-tab="advanced"]');
-  if (!tab) return; // this item type has no Advanced tab; nothing to hang it on
-
-  const container = tab.querySelector(".flexcol") ?? tab;
-  container.insertAdjacentHTML("beforeend", await buildSection(item));
-
-  const section = container.querySelector(`:scope > .${SECTION_CLASS}`) ?? container.querySelector(`.${SECTION_CLASS}`);
-  if (!section) return;
-
-  wire(app, item, section);
-
-  makeCollapsible(app, section, {
-    key: "dot",
-    header: ".bld-dot-header",
-    body: ".bld-dot-body",
-    configured: readInstances(item).length > 0,
-    badge: readInstances(item).length || null,
-    niche: true,
-  });
-}
-
-Hooks.on("renderItemSheetPF", onRenderItemSheet);
+    const count = readInstances(item).length;
+    makeCollapsible(app, section, {
+      key: "dot",
+      header: ".bld-dot-header",
+      body: ".bld-dot-body",
+      configured: count > 0,
+      badge: count || null,
+      niche: true,
+    });
+  },
+});

@@ -119,7 +119,7 @@ async function promptBleed(actor) {
  * this dialog would be written to the actor instead, outliving the buff that prompted it. So a
  * condition arriving from an item is skipped outright.
  */
-Hooks.on("pf1ToggleActorCondition", (actor, conditionId, state) => {
+Hooks.on("pf1.condition", (actor, conditionId, state) => {
   if (!state || conditionId !== CONDITION_ID) return; // only when bleed turns ON
   if (!actor?.isOwner) return;
   if (!game.settings.get(MODULE_ID, SETTING_PROMPT)) return;

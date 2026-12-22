@@ -5,6 +5,8 @@
   },
   "files": [
     "sheet/collapse.mjs",
+    "sheet/field-bind.mjs",
+    "sheet/inject.mjs",
     "sheet/kit.css",
     "sheet/save-against.mjs"
   ]

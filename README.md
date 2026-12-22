@@ -354,13 +354,9 @@ Burning damage is run through the target's fire defenses:
 
 The chat card shows what happened, for example *"takes 4 fire damage"* followed by *"(vulnerable to fire; 5 resisted)"*, so a reduced number never looks like a miscalculation.
 
-This reads the **Energy Resistance**, **Damage Immunity**, and **Damage Vulnerability** fields on the actor's Combat tab. PF1 doesn't roll resistance up from equipment automatically, so a ring of fire resistance only counts if it's reflected in the actor's own Energy Resistance entries. Free-text resistance entries aren't parsed, only the structured ones with a real damage type selected.
+This reads the **Energy Resistance**, **Damage Immunity**, and **Damage Vulnerability** fields on the actor's Combat tab. Energy resistance set on an equipped or active item, such as a ring of fire resistance, counts too.
 
 To apply burning flat instead, turn off the **Burning respects fire resistance** setting (world scope). Fire immunity is honored either way.
-
-### Coexisting with Nevela's Automation Suite
-
-Nevela's Automation Suite also ships a `burning` condition (as a visual marker, with no damage automation). If it's active, this module **defers to Nevela's condition** and drives the damage and saves on top of it, so you won't get a duplicate. If Nevela isn't present, this module registers its own `burning` condition.
 
 ### Stopping burning
 
@@ -419,7 +415,6 @@ burns until the buff would have expired.
 - Burning respects **fire immunity, resistance, and vulnerability** (see above). Both bleed and burning pull from temporary hit points first.
 - Burning ticks only **in combat** (it needs turn structure for the saves); outside combat a creature set on fire takes only what lands immediately until combat begins or the clock is advanced (see [Passing time](#passing-time)).
 - **Damage over time is the one that respects everything** — DR, energy resistance, hardness, immunity and vulnerability — because it goes through PF1's own damage pipeline rather than applying a flat number. If you want a recurring effect that a monster's DR can actually blunt, that's the one to reach for; bleed deliberately ignores all of it.
-- **Nevela's Automation Suite composes with damage over time automatically.** Temporary hit point pools, damage absorption, fortification and on-struck reactive triggers all apply to these ticks, with no configuration on either side.
 - **Astora's grouped initiative is understood.** When summons or companions share their leader's turn, each member bleeds, burns and takes damage over time at the start of the group's turn. A turn-end tick, or an unrolled burning save, lands when the group's turn ends, not while the group's turn is still starting. Nothing changes without astora-mod.
 
 
@@ -485,8 +480,8 @@ The same functions are available under `game.modules.get("pf1-bleed-effects").ap
 
 ## Requirements
 
-- Pathfinder 1e system, version 11 or newer
-- Foundry VTT v13
+- Pathfinder 1e system, version 12 or newer
+- Foundry VTT v14
 
 Optional:
 

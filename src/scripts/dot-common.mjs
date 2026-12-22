@@ -198,7 +198,7 @@ export function dedicatedHealingApi() {
  * healing suppression (that module's DESIGN.md §8.2). Empty when nothing refuses it, including
  * when the module is absent or predates the feature.
  *
- * Asked outright rather than read off a marker on the shared `pf1ApplyDamage` options: both
+ * Asked outright rather than read off a marker on the shared `pf1.damage.configure` options: both
  * modules listen on that hook and their order is not ours to decide, so a marker may not have been
  * left yet when we look. The question has no such ordering — it reads the actor's flags.
  *

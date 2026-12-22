@@ -60,7 +60,7 @@ const TIMINGS = ["turnStart", "turnEnd", "initiative", "sourceTurnStart", "sourc
  * Rounds an item's effect has left, or Infinity when it has no duration.
  *
  * Duration lives on the item's Active Effect, not on `system.duration` — a PF1
- * buff is a wrapper around an AE and only the AE carries `startTime`.
+ * buff is a wrapper around an AE and only the AE records when it started.
  *
  * @param {Item} item
  * @returns {number}
@@ -69,10 +69,12 @@ function roundsRemaining(item) {
   let shortest = Infinity;
 
   for (const ae of item?.effects ?? []) {
-    const { seconds, startTime } = ae.duration ?? {};
-    if (!Number.isFinite(seconds) || seconds < 0) continue;
-    const elapsed = game.time.worldTime - (startTime ?? 0);
-    const left = Math.ceil((seconds - elapsed) / (CONFIG.time.roundTime || 6));
+    const { seconds, secondsRemaining } = ae.duration ?? {};
+    // The stored remainder is from the effect's last preparation; count from its start when it has one.
+    const timed = Number.isFinite(seconds) && Number.isFinite(ae.start?.time);
+    const rest = timed ? ae.start.time + seconds - game.time.worldTime : secondsRemaining;
+    if (!Number.isFinite(rest)) continue;
+    const left = Math.ceil(rest / roundSeconds());
     shortest = Math.min(shortest, Math.max(0, left));
   }
 
@@ -115,7 +117,7 @@ function gather(actor) {
  * @param {object} inst
  * @param {Map<number, object>} memo
  * @param {number} value
- * @returns {{options:object, reduction:object}|null}
+ * @returns {{value:number, options:object, reduction:object}|null}
  */
 function reductionCached(actor, inst, memo, value) {
   if (memo.has(value)) return memo.get(value);
@@ -404,11 +406,10 @@ export async function previewSpan(actor, rounds, ceiling) {
       if (!memos.has(key)) memos.set(key, new Map());
       const computed = value > 0 ? reductionCached(actor, entry.inst, memos.get(key), value) : null;
 
-      const cut = Number(computed?.options?.reduction) || 0;
-      const applied = Math.max(0, value - cut);
+      const applied = computed ? computed.value : value;
 
       bucket.raw += value;
-      bucket.reduction += Math.min(cut, value);
+      bucket.reduction += Math.max(0, value - applied);
       bucket.applied += applied;
       bucket.rolls.push(roll);
       bucket.options ??= computed?.options ?? null;
@@ -485,7 +486,7 @@ function describe(preview) {
     const cut = b.reduction > 0 ? game.i18n.format("BLD.TimeJump.Reduced", { n: b.reduction }) : "";
     const saves = b.saves
       ? game.i18n.format("BLD.TimeJump.Saves", {
-          save: game.i18n.localize(pf1.config.savingThrows[b.saves.save] ?? b.saves.save),
+          save: game.i18n.localize(pf1.config.savingThrows[b.saves.save]?.label ?? b.saves.save),
           dc: Number.isFinite(b.saves.dc) ? b.saves.dc : "?",
           made: b.saves.made,
           of: b.saves.of,
@@ -525,8 +526,8 @@ function summarize(preview) {
  * -------------------------------------------- */
 
 /**
- * Apply a preview. One `applyDamage` per bucket, carrying the summed reduction
- * the walk already computed, so what lands is what the dialog showed.
+ * Apply a preview. One `applyDamage` per bucket, for the damage the walk already
+ * reduced, so what lands is what the dialog showed.
  *
  * @param {object} preview
  */
@@ -557,9 +558,12 @@ async function commit(preview) {
         await actor.applyDamage(-bucket.applied, { item: bucket.entry.item });
         continue;
       }
-      if (!(bucket.raw > 0)) continue; // every save negated it
-      const options = { ...(bucket.options ?? {}), reduction: bucket.reduction };
-      await actor.applyDamage(bucket.raw, options);
+      if (!(bucket.applied > 0)) continue; // every save negated it
+      // The first tick's options, with one instance standing for the whole span.
+      const { types } = bucket.entry.inst;
+      const part = new pf1.models.action.DamagePartModel({ types: types.length ? types : ["untyped"] });
+      part.value = part.total = bucket.applied;
+      await actor.applyDamage(bucket.applied, { ...(bucket.options ?? {}), instances: [part] });
     } catch (err) {
       console.error(`${MODULE_ID} | time jump: could not apply ${bucket.entry.item.name}`, err);
     }

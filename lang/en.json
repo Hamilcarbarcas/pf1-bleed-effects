@@ -38,7 +38,6 @@
   "BLD.Healing.Stops": "{name} is healed, and the bleeding stops.",
   "BLD.Settings.Homebrew.Name": "Astora Homebrew rules",
   "BLD.Settings.Homebrew.Hint": "Enables non-RAW rules (currently Deep Bleed). Needs pf1-critical-effects' matching setting too. Off stops new ones only.",
-  "BLD.Condition.Burning": "Burning",
   "BLD.Burning.Ignite": "{name} catches fire and takes {total} fire damage.",
   "BLD.Burning.IgniteResisted": "{name} catches fire, but shrugs off the flames entirely.",
   "BLD.Burning.SetAlight": "{name} is set alight: {details}.",

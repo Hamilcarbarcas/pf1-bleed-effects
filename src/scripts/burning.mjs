@@ -10,7 +10,8 @@
  * Both forms may attempt a full-round Reflex save at +4 (the Extinguish button), and both deal
  * their damage at the end of the burning creature's turn. Instances stack like bleed: every one is
  * kept, the single highest deals damage each round, a save removes only the instances it beats,
- * and each timed instance counts down on its own. One `burning` condition shows for all of them.
+ * and each timed instance counts down on its own. PF1's `burning` condition, which has no rules of
+ * its own, shows for all of them.
  *
  * Application is GM-authoritative, as before: the active GM owns the per-turn bookkeeping and
  * performs every write. See DESIGN-BURNING.md.
@@ -37,7 +38,6 @@ const FLAG_KEY = "burning"; // { instances: Instance[] }
 
 /** Item flag holding a buff's burning configuration: `{ formula }`. */
 export const BUFF_FLAG = "burning";
-const NEVELA_ID = "nevelas-automation-suite";
 const ROLL_REQUESTS_ID = "pf1-roll-requests";
 const SETTING_RESISTANCE = "burningResistance";
 
@@ -90,33 +90,6 @@ const turns = new Map();
  * @type {Set<string>}
  */
 const igniting = new Set();
-
-/* -------------------------------------------- *
- *  Condition registration
- * -------------------------------------------- */
-
-/**
- * Register a `burning` condition, but only when nothing else provides one.
- *
- * Nevela's Automation Suite registers its own `burning` unconditionally, so claiming the key first
- * would break its registration. Defer to it whenever it is active; otherwise register only if the
- * key is still free. The condition id is the bare string either way.
- */
-Hooks.on("pf1RegisterConditions", (registry) => {
-  if (game.modules.get(NEVELA_ID)?.active) return;
-  if (registry.has(CONDITION_ID)) return;
-
-  try {
-    registry.register(MODULE_ID, CONDITION_ID, {
-      name: "BLD.Condition.Burning",
-      texture: "icons/svg/fire.svg",
-      showInAction: true,
-      showInDefense: true,
-    });
-  } catch (err) {
-    console.error(`${MODULE_ID} | Failed to register the burning condition`, err);
-  }
-});
 
 /* -------------------------------------------- *
  *  Instances
@@ -292,8 +265,8 @@ function resistanceEnabled() {
 }
 
 /**
- * Whether an actor carries a damage-type trait. PF1 v11 keeps these as `{ standard, custom,
- * total }` Sets; the old `.value` array getter now returns a Set too.
+ * Whether an actor carries a damage-type trait. PF1 keeps these as `{ standard, custom, total }`
+ * Sets.
  *
  * @param {Actor} actor
  * @param {"di"|"dv"} traitKey
@@ -313,20 +286,16 @@ export function isFireImmune(actor) {
 }
 
 /**
- * The actor's best fire resistance. Energy resistance is inclusive, as in PF1's own damage
- * application, and doesn't stack, so the largest applying entry wins. Free-text entries aren't
- * parsed.
+ * The actor's best fire resistance, its items' included. Energy resistance is inclusive, as in PF1's
+ * own damage application, and doesn't stack, so the largest applying entry wins.
  *
  * @param {Actor} actor
  * @returns {number}
  */
 function getFireResistance(actor) {
-  const entries = actor.system?.traits?.eres?.value;
-  if (!Array.isArray(entries)) return 0;
-
   let best = 0;
-  for (const entry of entries) {
-    if (!entry?.types?.includes?.(DAMAGE_TYPE)) continue;
+  for (const entry of actor.getDefenses()?.er ?? []) {
+    if (![...(entry.types ?? [])].includes(DAMAGE_TYPE)) continue;
     const amount = Number(entry.amount);
     if (Number.isFinite(amount) && amount > best) best = amount;
   }
@@ -950,7 +919,7 @@ async function onFreeSaveClick(button) {
   const dc = Number(button.dataset.dc) || DEFAULT_DC;
   let msg;
   try {
-    msg = await actor.rollSavingThrow("ref", {
+    msg = await actor.system.rollSave("ref", {
       dc,
       skipDialog: !actor.hasPlayerOwner,
       ...saveTagRollOptions("ref", FIRE_TAGS),
@@ -1080,7 +1049,7 @@ async function onExtinguishClick(button) {
 
   let msg;
   try {
-    msg = await actor.rollSavingThrow("ref", {
+    msg = await actor.system.rollSave("ref", {
       skipDialog: false,
       pf1BurningExtinguish: true,
       ...saveTagRollOptions("ref", FIRE_TAGS),
@@ -1115,7 +1084,7 @@ function onCardClick(event) {
  * The Extinguish roll's +4, as a labeled part so it reads on the card like any other modifier.
  * The marker option is removed so it goes no further than this hook.
  */
-Hooks.on("pf1PreActorRollSave", (actor, rollOptions) => {
+Hooks.on("pf1.roll.save.configure", (actor, _saveId, rollOptions) => {
   if (!rollOptions?.pf1BurningExtinguish) return;
   delete rollOptions.pf1BurningExtinguish;
   rollOptions.parts?.push(`${EXTINGUISH_BONUS}[${game.i18n.localize("BLD.Burning.ExtinguishAction")}]`);
@@ -1203,24 +1172,6 @@ Hooks.once("init", () => {
   globalThis.pf1BurningEffects = BurningAPI;
 });
 
-/**
- * No right-click duration on the sheet's burning condition: a timer on the shared marker would
- * end every instance at once, and a burn carries its own. Listeners bind per render, so patching
- * the prototype before any sheet opens covers them all.
- */
-Hooks.once("setup", () => {
-  const proto = pf1.applications?.actor?.ActorSheetPF?.prototype;
-  const original = proto?._onEditCondition;
-  if (typeof original !== "function") return;
-  proto._onEditCondition = function (event) {
-    if (event?.currentTarget?.dataset?.conditionId === CONDITION_ID) {
-      event.preventDefault();
-      return;
-    }
-    return original.call(this, event);
-  };
-});
-
 Hooks.once("ready", () => {
   game.socket.on(SOCKET, onSocket);
   document.body.addEventListener("click", onCardClick);
@@ -1238,7 +1189,7 @@ Hooks.on("deleteCombat", () => turns.clear());
  * so catching fire. ON from a buff alone: a burn, which deals nothing on landing.
  * OFF: the stored fire goes with the marker.
  */
-Hooks.on("pf1ToggleActorCondition", (actor, conditionId, state) => {
+Hooks.on("pf1.condition", (actor, conditionId, state) => {
   if (conditionId !== CONDITION_ID) return;
   if (!actor?.isOwner) return;
 

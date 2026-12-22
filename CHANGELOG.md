@@ -10,6 +10,9 @@
 ## [Unreleased]
 
 ### Changed
+- **Requires Foundry v14 and PF1 v12.** Use an earlier release on Foundry v13.
+- **Burning uses PF1's own condition.** PF1 v12 has a Burning condition with an icon and no rules, so this module no longer adds one. Its damage and saves are unchanged.
+- **Energy resistance on items counts against burning.** PF1 v12 adds an equipped or active item's resistance to the creature's own.
 - **Burning comes in two forms.** *Catching fire* is what you get with no configuration (the token HUD, the sheet, a bare `@Burning`, the API with no options): 1d6 the moment it lands, a free DC 15 Reflex save at the start of each turn, 1d6 each round until put out. A *burn* is what you get by giving any of damage, duration or DC (`@Burning[damage=2d6;duration=1d4;dc=17]`, the API, astora-mod's Buff Delivery): its own damage, a set number of rounds or until put out, nothing on landing, and no free save.
 - **Burning damage lands at the end of the creature's turn**, not on a failed save. A fire that lands partway through a turn first burns at the end of the next one.
 - **Burning stacks like bleed.** Every fire stays on the creature under one condition; only the fiercest deals damage each round (highest average among rolled fires, or a higher fixed amount); a save puts out only the fires it beats; each burn counts its own rounds. Catching fire again deals its 1d6 again but never adds a second caught fire.

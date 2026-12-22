@@ -11,17 +11,15 @@
  *
  * Three things are worth understanding before changing anything here.
  *
- * **Reduction comes from the system, not from us.** `actor.applyDamage()` explicitly does no DR/ER
- * ("Does not handle ER/DR or anything else special") — it takes a flat `reduction` number. All of
- * that math lives inside PF1's `ApplyDamage` *dialog*. So we construct that Application and never
- * render it: its constructor runs `_prepareInstances` → `_evaluateAttack` → `_prepareTargets`, which
- * computes immunities, DR, energy resistance and hardness, and then `_getTargetDamageOptions()`
- * hands back exactly the options the dialog itself would have applied. See `reductionFor()`.
+ * **Reduction comes from the system, not from us.** `actor.applyDamage()` does no DR/ER of its own.
+ * All of that math lives inside PF1's `ApplyDamage` *dialog*. So we construct that Application and
+ * never render it: its constructor computes immunities, DR, energy resistance and hardness, and
+ * `_getTargetDamage()` and `_getTargetDamageOptions()` hand back the damage left and the options the
+ * dialog itself would have applied. See `reductionFor()`.
  *
- * **Other damage modules compose with this.** A module wrapping `ActorPF.prototype.applyDamage` or
- * `ApplyDamage.prototype._getTargetDamageOptions` sees our ticks go through both, with `reduction`
- * already set — the usual sign that DR/ER has been accounted for, so it applies its own extras
- * without reducing the tick a second time.
+ * **Other damage modules compose with this.** A module listening on `pf1.damage.target.configure` or
+ * `pf1.damage.configure` sees our ticks go through both, the same as a hit from the dialog: the
+ * value is already reduced, and every instance carries what is left of it in `total`.
  *
  * **Dice animate because the message carries the rolls.** Attaching evaluated `DamageRoll`s to the
  * ChatMessage is the whole of the Dice So Nice integration: DSN animates any message with rolls, and
@@ -389,7 +387,7 @@ export function intervalSeconds(item, inst) {
  */
 export function anchorTime(item) {
   for (const ae of item?.effects ?? []) {
-    const start = ae.duration?.startTime;
+    const start = ae.start?.time;
     if (Number.isFinite(start)) return start;
   }
   return 0;
@@ -517,10 +515,8 @@ function rollFor(item, inst, cache) {
 /**
  * Whether an actor is vulnerable to any of a set of damage types.
  *
- * PF1's own apply-damage dialog leaves vulnerability *off* by default and waits for a human to tick
- * the box. A tick has no human, and burning already auto-applies vulnerability, so we apply it here
- * too — as a multiplier on the rolled value before reduction, matching the order the dialog uses
- * (vulnerability increases what lands, resistance then subtracts from it).
+ * We apply it ourselves, as a multiplier on the rolled value before reduction: the chat card shows
+ * the raised number. PF1's dialog would apply it too, so `reductionFor()` switches its own off.
  *
  * @param {Actor} actor
  * @param {string[]} types
@@ -537,21 +533,16 @@ export function isVulnerable(actor, types) {
  * -------------------------------------------- */
 
 /**
- * A minimal stand-in for an `ItemAction`, carrying the instance's bypass chips.
+ * A minimal stand-in for an action, carrying the instance's alignment chips.
  *
- * `ApplyDamage._evaluateAttack()` reads only a handful of properties off the action it's given and
- * returns immediately when given none at all, so this is enough to feed the material and alignment
- * penetration the real thing would. Note that "magic" rides in as a material rather than through
- * `isMagic`: the dialog's `isMagic` is derived solely from an enhancement bonus, but every place
- * that consults it also consults `materials`, so adding the id directly gets DR/magic penetrated
- * without pretending the DoT came from a +1 weapon (which would drag in the whole enhancement
- * material-penetration table).
+ * `ApplyDamage._evaluateAttack()` reads alignments from the action, and reads nothing at all, the
+ * `material` option included, when there is no action. Materials go in through that option
+ * (see `reductionFor()`).
  *
- * @param {string[]} bypass - Material and alignment ids.
+ * @param {Set<string>} chosen - Material and alignment ids.
  * @returns {object}
  */
-function fakeAction(bypass) {
-  const chosen = new Set(bypass ?? []);
+function fakeAction(chosen) {
   const alignments = {};
   for (const id of Object.keys(pf1.config.damageResistances)) alignments[id] = chosen.has(id);
 
@@ -561,51 +552,64 @@ function fakeAction(bypass) {
     actor: null,
     enhancementBonus: 0,
     normalMaterial: null,
-    addonMaterial: [...chosen].filter((id) => !(id in pf1.config.damageResistances)),
+    addonMaterial: [],
     alignments,
   };
 }
 
 /**
- * Options the system would apply for this damage against this actor, DR/ER/hardness/immunity
+ * What the system would apply for this damage against this actor, DR/ER/hardness/immunity
  * included — obtained by building the apply-damage dialog and never showing it.
+ *
+ * `value` is the damage left after reduction, ready for `applyDamage()`; `reduction` is what each
+ * defense took, for the card. "Magic" is passed as a material: the dialog's own `isMagic` comes from
+ * an enhancement bonus, which would drag in the whole material-penetration table.
  *
  * This is the single most version-fragile point in the feature, so failure is contained: a throw
  * here means the tick lands unreduced with an error in the console, rather than not landing at all.
  *
  * @param {Actor} actor
- * @param {number} value - Total damage before reduction.
+ * @param {number} value - Total damage before reduction, vulnerability already applied.
  * @param {object[]} instances - `DamagePartModel`s carrying per-type values.
  * @param {string[]} bypass
  * @param {boolean} [ignoreHardness]
- * @returns {{options:object, reduction:object}|null}
+ * @returns {{value:number, options:object, reduction:object}|null}
  */
 export function reductionFor(actor, value, instances, bypass, ignoreHardness = false) {
   try {
+    const chosen = new Set(bypass ?? []);
     const app = new pf1.applications.ApplyDamage({
       value,
       instances,
       targets: [actor],
-      action: fakeAction(bypass),
+      action: fakeAction(chosen),
+      material: [...chosen].filter((id) => !(id in pf1.config.damageResistances)),
     });
 
     const target = app.targets.get(actor.uuid) ?? app.targets.first();
     if (!target) return null;
 
-    // Switch hardness off the same way the dialog's own checkbox does, then recompute. Skipped
-    // entirely if `_refreshTarget` ever goes away, so the worst case is hardness still applying
-    // rather than a stale total that counted it twice.
-    if (ignoreHardness && target.hardness?.active && typeof app._refreshTarget === "function") {
-      target.hardness.active = false;
-      app._refreshTarget(target.uuid);
+    // Switched off the way the dialog's own checkboxes do, then recomputed. Our caller has already
+    // applied vulnerability.
+    let changed = false;
+    for (const entry of target.dv ?? []) {
+      if (!entry.active) continue;
+      entry.active = false;
+      changed = true;
     }
+    if (ignoreHardness && target.hardness?.active) {
+      target.hardness.active = false;
+      changed = true;
+    }
+    if (changed) app._refreshTarget(target.uuid);
 
     // Strip the dialog's UI-context flags — nothing about this application was interactive, and
     // other modules key behavior off them. Everything else — including any marker another module's
     // wrapper stamped on the call above — is passed through untouched.
     const { interactive, dialog, element, event, message, ...options } = app._getTargetDamageOptions(target);
 
-    return { options, reduction: target.reduction ?? {} };
+    // After the options, as PF1 does: a module may change the instances in the options hook.
+    return { value: app._getTargetDamage(target), options, reduction: target.reduction ?? {} };
   } catch (err) {
     console.error(`${MODULE_ID} | DoT: reduction unavailable, applying unreduced`, err);
     return null;
@@ -704,8 +708,8 @@ async function applyBucket(actor, bucket) {
   const options = { ...(computed?.options ?? {}), asNonlethal: bucket.nonlethal };
   const reduction = computed?.reduction ?? {};
 
-  const applied = Math.max(0, bucket.raw - (Number(options.reduction) || 0));
-  if (applied > 0) await actor.applyDamage(bucket.raw, options);
+  const applied = computed ? computed.value : bucket.raw;
+  if (applied > 0) await actor.applyDamage(applied, options);
 
   return { ...bucket, applied, reduction };
 }
@@ -1001,7 +1005,7 @@ async function postSaveCard(carriers, group, { speaker = null } = {}) {
   const targetTokens = actors
     .map((a) => ({ actor: a, token: cardToken(a) }))
     .filter((entry) => !!entry.token);
-  const saveLabel = game.i18n.localize(pf1.config.savingThrows[save] ?? save);
+  const saveLabel = game.i18n.localize(pf1.config.savingThrows[save]?.label ?? save);
   const total = rolls.reduce((sum, r) => sum + Math.max(0, Math.floor(r.total || 0)), 0);
   const nonlethal = group.types.every((t) => t.includes("nonlethal"));
 
@@ -1023,17 +1027,17 @@ async function postSaveCard(carriers, group, { speaker = null } = {}) {
     tokenUuid: token?.uuid,
     header: { image: item.img },
     name: item.name,
-    description: `<p>${esc(summary)}</p>`,
-    targets: targetTokens.map((entry) => ({ uuid: entry.token.uuid, img: entry.actor.img, actor: entry.actor })),
+    description: { normal: `<p>${esc(summary)}</p>` },
+    targets: targetTokens.map((entry) => ({ uuid: entry.token.uuid, src: entry.actor.img, actor: entry.actor })),
     hasSave: true,
     save: {
       dc,
       type: save,
-      label: game.i18n.format("PF1.SavingThrowButtonLabel", {
+      label: game.i18n.format("PF1.Chat.Buttons.Save", {
         type: saveLabel,
         dc: Number.isFinite(dc) ? String(dc) : "?",
       }),
-      gmSensitiveLabel: game.i18n.format("PF1.SavingThrowButtonLabelGMSensitive", { save: saveLabel }),
+      gmSensitiveLabel: game.i18n.format("PF1.Chat.Buttons.SaveMasked", { save: saveLabel }),
     },
     attacks: [
       {
@@ -1045,7 +1049,7 @@ async function postSaveCard(carriers, group, { speaker = null } = {}) {
         isHealing: false,
         nonlethal,
         damage: {
-          flavor: group.labels.length ? group.labels.join(", ") : game.i18n.localize("PF1.Damage"),
+          flavor: group.labels.length ? group.labels.join(", ") : game.i18n.localize("PF1.Damage.Label"),
           total,
           half: Math.floor(total / 2),
         },
@@ -1055,7 +1059,7 @@ async function postSaveCard(carriers, group, { speaker = null } = {}) {
     ],
   };
 
-  let content = await renderTemplate("systems/pf1/templates/chat/attack-roll.hbs", templateData);
+  let content = await foundry.applications.handlebars.renderTemplate("systems/pf1/templates/chat/attack-roll.hbs", templateData);
 
   // A save that negates leaves nothing to halve.
   if (effect === "negates") {
@@ -1232,8 +1236,8 @@ async function tickInitiative(combat, now) {
 /**
  * How far this combat update moves the world clock.
  *
- * Foundry v13 carries it as `worldTime.delta`, earlier versions as `advanceTime`. The clock itself
- * is moved by the server in a separate write, so `game.time.worldTime` may or may not have caught
+ * Foundry carries it as `worldTime.delta`. The clock itself is moved by the server in a separate
+ * write, so `game.time.worldTime` may or may not have caught
  * up by the time this hook runs — PF1 caches it for the same reason (combat.mjs, `_onUpdate`).
  *
  * Adding the delta is right when it hasn't, and one round early when it has. Either way the offset
@@ -1245,7 +1249,7 @@ async function tickInitiative(combat, now) {
  * @returns {number}
  */
 function worldTimeDelta(options) {
-  const delta = options?.worldTime?.delta ?? options?.advanceTime;
+  const delta = options?.worldTime?.delta;
   return Number.isFinite(delta) ? delta : 0;
 }
 

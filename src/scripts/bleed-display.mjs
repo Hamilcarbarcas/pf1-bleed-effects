@@ -71,10 +71,10 @@ function burningListHTML(entries) {
   return `<strong>${game.i18n.localize("BLD.Burning.Display.Heading")}</strong><ul>${items}</ul>${note}`;
 }
 
-/** The conditions that get a tooltip, how to read them, and how to recognize their HUD icon. */
+/** The conditions that get a tooltip, and how to read them. */
 const SOURCES = [
-  { id: "bleed", describe: (actor) => BleedAPI.describe(actor), html: bleedListHTML, icon: /\/bleed\.svg/i },
-  { id: "burning", describe: (actor) => BurningAPI.describe(actor), html: burningListHTML, icon: /\/fire\.svg/i },
+  { id: "bleed", describe: (actor) => BleedAPI.describe(actor), html: bleedListHTML },
+  { id: "burning", describe: (actor) => BurningAPI.describe(actor), html: burningListHTML },
 ];
 
 /**
@@ -86,17 +86,6 @@ const SOURCES = [
  */
 function buildTooltip(effects, html = bleedListHTML) {
   return `<div class="pf1-bleed-tooltip">${html(effects)}</div>`;
-}
-
-/**
- * Normalize a render hook's html argument (jQuery or element) to an element.
- *
- * @param {JQuery|HTMLElement} html
- * @returns {HTMLElement|null}
- */
-function rootOf(html) {
-  if (html instanceof HTMLElement) return html;
-  return html?.[0] ?? null;
 }
 
 /**
@@ -122,19 +111,21 @@ function appendBleedSection(container, effects, html = bleedListHTML) {
  * to the `.condition`. When that's present we inject into it so there's a single
  * merged tooltip; otherwise we fall back to our own native `data-tooltip`.
  *
- * @param {Application} app
- * @param {JQuery|HTMLElement} html
+ * @param {ActorSheetPF} app
+ * @param {HTMLElement} root
+ * @param {object} _context
+ * @param {object} options
  */
-function onRenderActorSheet(app, html) {
-  const root = rootOf(html);
-  const actor = app.actor ?? app.document;
-  if (!root || !actor) return;
+function onRenderActorSheet(app, root, _context, options) {
+  if (!options.parts?.includes("buffs")) return;
+  const actor = app.actor;
+  noBurningDuration(root);
 
   for (const source of SOURCES) {
     const effects = source.describe(actor);
     if (!effects.length) continue;
 
-    const el = root.querySelector(`.buffs-conditions a.checkbox[data-condition-id="${source.id}"]`);
+    const el = root.querySelector(`.condition a.checkbox[data-condition-id="${source.id}"]`);
     if (!el) continue;
     const conditionDiv = el.closest(".condition");
 
@@ -159,25 +150,34 @@ function onRenderActorSheet(app, html) {
 }
 
 /**
+ * No right-click duration on the sheet's burning condition: a timer on the shared marker would end
+ * every instance at once, and a burn carries its own. PF1 listens on the window, so stopping the
+ * event on the condition is enough.
+ *
+ * @param {HTMLElement} root
+ */
+function noBurningDuration(root) {
+  root.querySelector('.condition[data-condition-id="burning"]')?.addEventListener("auxclick", (event) => {
+    if (event.button === 2) event.stopPropagation();
+  });
+}
+
+/**
  * Token HUD: tag the bleed status control with the effect tooltip.
  *
- * @param {Application} hud
- * @param {JQuery|HTMLElement} html
+ * @param {TokenHUD} hud
+ * @param {HTMLElement} root
  */
-function onRenderTokenHUD(hud, html) {
-  const root = rootOf(html);
+function onRenderTokenHUD(hud, root) {
   const actor = hud.object?.actor;
-  if (!root || !actor) return;
+  if (!actor) return;
 
   for (const source of SOURCES) {
     const effects = source.describe(actor);
     if (!effects.length) continue;
 
     const tip = buildTooltip(effects, source.html);
-    for (const el of root.querySelectorAll(".status-effects [data-status-id], .status-effects img.effect-control")) {
-      const id = el.dataset.statusId ?? el.dataset.conditionId;
-      if (id === source.id || (!id && source.icon.test(el.getAttribute("src") ?? ""))) el.dataset.tooltip = tip;
-    }
+    for (const el of root.querySelectorAll(`.status-effects [data-status-id="${source.id}"]`)) el.dataset.tooltip = tip;
   }
 }
 
@@ -198,6 +198,6 @@ function onLittleHelperTooltip(tooltip, { actor, condition } = {}) {
   appendBleedSection(tooltip, effects, source.html);
 }
 
-Hooks.on("renderActorSheet", onRenderActorSheet);
+Hooks.on("renderActorSheetPF", onRenderActorSheet);
 Hooks.on("renderTokenHUD", onRenderTokenHUD);
 Hooks.on("little-helper.hud.tooltip.active", onLittleHelperTooltip);
