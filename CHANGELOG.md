@@ -112,6 +112,7 @@
   - **Both modules' switches must agree** for a deep bleed to be inflicted. pf1-critical-effects' dedicated healing is the mechanism the rule rests on, so with its homebrew off a deep bleed would be a wound nothing in the game could close. Turning on only one of the two now warns the GM at startup rather than silently downgrading every deep bleed to an ordinary one.
 
 ### Fixed
+- **Bleed and burning from a buff show their actual damage.** The start-of-turn burning card and the condition tooltips printed the buff's formula as written (`@sourceInfo.damage`) instead of the value it stands for (`1d6`). The damage dealt was already right.
 - **Adding or changing an entry in a sheet section no longer jumps the sheet back to the top of
   the tab.** Sections from the shared sheet kit now restore the scroll position once they have
   drawn.

@@ -444,7 +444,7 @@ function describe(ref) {
   return getEffects(actor).map((e) => ({
     kind: e.kind,
     label: kindLabel(e.kind),
-    formula: e.formula,
+    formula: e.source ? resolveFormula(e.formula, e.source.getRollData()) : e.formula,
     deep: deepStateOf(e),
     source: e.source?.name ?? null,
     blockedBy: blockerOf(actor, e)?.name ?? null,

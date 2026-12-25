@@ -237,8 +237,9 @@ export function saveBeats(inst, total, natural) {
 export function instanceLine(inst) {
   const formula = inst.formula;
   if (inst.source) {
+    // Stored formulas are locked on landing; a buff's still holds its `@`-references.
     return game.i18n.format("BLD.Burning.Line.Buff", {
-      formula,
+      formula: resolveFormula(formula, inst.source.getRollData()),
       source: foundry.utils.escapeHTML(inst.source.name),
     });
   }
