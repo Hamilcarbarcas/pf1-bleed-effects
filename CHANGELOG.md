@@ -9,7 +9,13 @@
 
 ## [Unreleased]
 
+### Fixed
+- **The burning save and extinguish buttons count their Reflex save again.** On PF1 v12 the save was rolled and its result ignored.
+
 ### Changed
+- **A made burning save no longer puts the fire out by itself.** The free save now posts the same card as Extinguish, with a **Put out** button. Untested in Foundry.
+- **A burn running out can be undone** from its card, and becoming immune to fire no longer deletes the fires already burning: they deal nothing while the immunity lasts. Untested in Foundry.
+- **Put out and "healing stops bleed" can be undone.** **Undo** on the card brings back exactly what was removed, and the card can then end it again. Untested in Foundry.
 - **Requires Foundry v14 and PF1 v12.** Use an earlier release on Foundry v13.
 - **Burning uses PF1's own condition.** PF1 v12 has a Burning condition with an icon and no rules, so this module no longer adds one. Its damage and saves are unchanged.
 - **Energy resistance on items counts against burning.** PF1 v12 adds an equipped or active item's resistance to the creature's own.

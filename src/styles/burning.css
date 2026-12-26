@@ -49,10 +49,10 @@
   padding-left: 1.1rem;
 }
 
-/* Free-save, Extinguish and Put Out buttons on the burning cards */
+/* Free-save and Extinguish buttons, and the Put Out / Undo button bleed cards share */
 button.pf1-burning-save,
 button.pf1-burning-extinguish,
-button.pf1-burning-putout {
+button.pf1-dot-toggle {
   display: block;
   width: 100%;
   margin-top: 0.35em;
@@ -67,26 +67,26 @@ button.pf1-burning-putout {
 
 button.pf1-burning-save:hover:not(:disabled),
 button.pf1-burning-extinguish:hover:not(:disabled),
-button.pf1-burning-putout:hover:not(:disabled) {
+button.pf1-dot-toggle:hover:not(:disabled) {
   box-shadow: 0 0 6px #e67e22;
 }
 
 button.pf1-burning-save:disabled,
 button.pf1-burning-extinguish:disabled,
-button.pf1-burning-putout:disabled {
+button.pf1-dot-toggle:disabled {
   opacity: 0.6;
   cursor: default;
 }
 
 /* Extinguish and Put Out read as a different kind of act from the free save */
 button.pf1-burning-extinguish,
-button.pf1-burning-putout {
+button.pf1-dot-toggle {
   border-color: #2980b9;
   background: linear-gradient(#e3eef8, #c4dbef);
   color: #1b4f72;
 }
 
 button.pf1-burning-extinguish:hover:not(:disabled),
-button.pf1-burning-putout:hover:not(:disabled) {
+button.pf1-dot-toggle:hover:not(:disabled) {
   box-shadow: 0 0 6px #5dade2;
 }
