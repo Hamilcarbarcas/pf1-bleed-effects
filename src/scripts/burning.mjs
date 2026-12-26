@@ -27,6 +27,7 @@ import {
   cardWhisper,
 } from "./dot-common.mjs";
 import { resolveFormula } from "./bleed.mjs";
+import { closedContent, registerCardToggle, toggleButton, toggleFlags } from "./card-toggle.mjs";
 import { saveTagRollOptions } from "../common/sheet/save-against.mjs";
 
 /** Save Against for every burning save: catching fire and putting it out are both against fire. */
@@ -491,18 +492,42 @@ function putOutOutcome(actor) {
  *
  * @param {Actor} actor
  * @param {string[]} ids
- * @returns {Promise<number>} How many were still there to remove.
+ * @returns {Promise<Instance[]>} Those that were still there, as they were.
  */
 async function removeInstances(actor, ids) {
   const stored = getStoredInstances(actor);
   const kept = stored.filter((i) => !ids.includes(i.id));
-  if (kept.length === stored.length) return 0;
+  if (kept.length === stored.length) return [];
   await writeStored(actor, kept);
 
   const entry = turns.get(actor.uuid);
   if (entry && !kept.some((i) => i.form === FORM_CATCH)) entry.freeSave = "done";
-  return stored.length - kept.length;
+  return stored.filter((i) => ids.includes(i.id));
 }
+
+/**
+ * Light removed instances again exactly as they were, rounds included, dealing nothing. A second
+ * caught fire is never added, as when catching fire again.
+ *
+ * @param {Actor} actor
+ * @param {Instance[]} removed
+ */
+async function restoreInstances(actor, removed) {
+  const stored = getStoredInstances(actor);
+  const back = removed.filter((r) => !stored.some((i) => i.id === r.id || (r.form === FORM_CATCH && i.form === FORM_CATCH)));
+  if (back.length) await writeStored(actor, [...stored, ...back]);
+}
+
+registerCardToggle("burning", {
+  end: removeInstances,
+  restore: restoreInstances,
+  closed: (actor, removed) => {
+    const { text, kind } = removed.length
+      ? putOutOutcome(actor)
+      : { text: game.i18n.format("BLD.Burning.ExtinguishCard.AlreadyOut", { name: `<strong>${actor.name}</strong>` }), kind: "burn" };
+    return cardContent(text, kind);
+  },
+});
 
 /* -------------------------------------------- *
  *  Public API (GM-routed)
@@ -616,7 +641,8 @@ function describe(ref) {
  * -------------------------------------------- */
 
 /**
- * The free save's result. Only the catch instance is at stake.
+ * The free save's result. Only the catch instance is at stake, and a success only posts the card
+ * that can put it out.
  *
  * @param {Actor} actor
  * @param {boolean} passed
@@ -628,38 +654,9 @@ async function resolveFreeSave(actor, passed) {
   entry.freeSave = "done";
   if (!passed) return; // the save card already says so
 
-  const catches = getStoredInstances(actor).filter((i) => i.form === FORM_CATCH).map((i) => i.id);
-  if (!(await removeInstances(actor, catches))) return; // put out by other means meanwhile
-  const { text, kind } = putOutOutcome(actor);
-  await postCard(actor, text, kind);
-}
-
-/**
- * The Put Out button's work: remove the fires an Extinguish card names, then rewrite the card to
- * say what happened. Ids already gone (another save, the countdown, a hand removal) are skipped.
- *
- * @param {ChatMessage} message
- */
-async function putOut(message) {
-  if (!isActiveGM()) return;
-  const data = message?.getFlag(MODULE_ID, "extinguish");
-  if (!data || data.done) return;
-
-  const actor = resolveActor(data.actorUuid);
-  if (!actor) return;
-
-  const removed = await removeInstances(actor, data.ids ?? []);
-  const { text, kind } = removed
-    ? putOutOutcome(actor)
-    : { text: game.i18n.format("BLD.Burning.ExtinguishCard.AlreadyOut", { name: `<strong>${actor.name}</strong>` }), kind: "burn" };
-
-  const icon = CARD_ICONS[kind] ?? "fa-fire";
-  await message.update({
-    content: `<div class="pf1-burning-card pf1-burning-${kind}">
-    <p><i class="fa-solid ${icon}"></i> ${text}</p>
-  </div>`,
-    [`flags.${MODULE_ID}.extinguish.done`]: true,
-  });
+  const catches = getStoredInstances(actor).filter((i) => i.form === FORM_CATCH);
+  if (!catches.length) return; // put out by other means meanwhile
+  await postPutOutCard(actor, catches, game.i18n.format("BLD.Burning.FreeSavePassed", { name: `<strong>${actor.name}</strong>` }));
 }
 
 /* -------------------------------------------- *
@@ -695,8 +692,9 @@ async function startTurn(actor, token) {
   const all = [...stored, ...getBuffInstances(actor)];
   if (!all.length) return;
 
+  // Immunity may be temporary, so the fires stay and only their rounds run.
   if (isFireImmune(actor)) {
-    if (stored.length) await writeStored(actor, []);
+    turns.set(actor.uuid, { armed: new Set(all.map((i) => i.id)), freeSave: null });
     return;
   }
 
@@ -725,29 +723,65 @@ async function startTurn(actor, token) {
  * @param {{armed:Set<string>}} entry
  */
 async function endTurn(actor, entry) {
-  if (isFireImmune(actor)) return;
-
   const stored = getStoredInstances(actor);
   const live = [...stored, ...getBuffInstances(actor)].filter((i) => entry.armed.has(i.id));
   if (!live.length) return;
 
-  const result = adjustForResistance(actor, await rollRound(actor, live));
-  if (result.total > 0) await actor.applyDamage(result.total);
+  const immune = isFireImmune(actor);
+  const result = immune ? null : adjustForResistance(actor, await rollRound(actor, live));
+  if (result?.total > 0) await actor.applyDamage(result.total);
 
   let counted = false;
   const kept = [];
+  const expired = [];
   for (const inst of stored) {
     if (entry.armed.has(inst.id) && inst.rounds !== null) {
       inst.rounds -= 1;
       counted = true;
-      if (inst.rounds <= 0) continue;
+      if (inst.rounds <= 0) {
+        expired.push({ ...inst, rounds: 1 }); // as it was, for Undo
+        continue;
+      }
     }
     kept.push(inst);
   }
   if (counted) await writeStored(actor, kept);
 
-  const burnedOut = kept.length < stored.length && !getInstances(actor).length;
-  await postResult(actor, result, "BLD.Burning.AutoDamage", "BLD.Burning.Resisted", "burn", { burnedOut });
+  if (expired.length) await postBurnOutCard(actor, result, expired);
+  else if (result) await postResult(actor, result, "BLD.Burning.AutoDamage", "BLD.Burning.Resisted", "burn");
+}
+
+/**
+ * The turn-end card when fires ran out of rounds: the damage they dealt, that they burned out, and
+ * an Undo that lights them again with their last round.
+ *
+ * @param {Actor} actor
+ * @param {object|null} result - Null when the creature is immune, and took nothing.
+ * @param {Instance[]} expired
+ */
+async function postBurnOutCard(actor, result, expired) {
+  const name = `<strong>${actor.name}</strong>`;
+  const damage = result
+    ? game.i18n.format(result.total > 0 ? "BLD.Burning.AutoDamage" : "BLD.Burning.Resisted", { name, total: result.total }) + " "
+    : "";
+  const kind = result && !result.total ? "resist" : "burn";
+  const note = result ? damageNote(result) : "";
+  const left = getInstances(actor).length;
+
+  const out = left
+    ? game.i18n.format("BLD.Burning.BurnsOutSome", { name, n: expired.length, left })
+    : game.i18n.format("BLD.Burning.BurnsOut", { name });
+  const closed = cardContent(damage + out, kind, note);
+  const open =
+    cardContent(damage + game.i18n.format("BLD.Burning.KeepsBurning", { name }), kind, note) +
+    toggleButton(game.i18n.format("BLD.Burning.Card.BurnOutButton", { n: expired.length }), "fa-hourglass-end");
+
+  await ChatMessage.create({
+    content: closedContent("burning", actor, expired, closed),
+    speaker: ChatMessage.getSpeaker({ actor }),
+    whisper: cardWhisper(actor),
+    flags: toggleFlags({ kind: "burning", actor, ids: expired.map((i) => i.id), open, closed, removed: expired }),
+  });
 }
 
 /**
@@ -821,6 +855,23 @@ function extinguishButton(actor) {
 }
 
 /**
+ * A one-line burning card's content.
+ *
+ * @param {string} text - Full localized sentence.
+ * @param {"ignite"|"burn"|"extinguish"|"resist"} kind
+ * @param {string} [note] - Optional mitigation aside.
+ * @param {string} [button]
+ * @returns {string}
+ */
+function cardContent(text, kind, note = "", button = "") {
+  const aside = note ? ` <span class="pf1-burning-note">${note}</span>` : "";
+  return `<div class="pf1-burning-card pf1-burning-${kind}">
+    <p><i class="fa-solid ${CARD_ICONS[kind] ?? "fa-fire"}"></i> ${text}${aside}</p>
+    ${button}
+  </div>`;
+}
+
+/**
  * Post a one-line burning card.
  *
  * @param {Actor} actor
@@ -830,12 +881,7 @@ function extinguishButton(actor) {
  * @param {{extinguish?:boolean}} [options]
  */
 async function postCard(actor, text, kind, note, { extinguish = false } = {}) {
-  const icon = CARD_ICONS[kind] ?? "fa-fire";
-  const aside = note ? ` <span class="pf1-burning-note">${note}</span>` : "";
-  const content = `<div class="pf1-burning-card pf1-burning-${kind}">
-    <p><i class="fa-solid ${icon}"></i> ${text}${aside}</p>
-    ${extinguish ? extinguishButton(actor) : ""}
-  </div>`;
+  const content = cardContent(text, kind, note, extinguish ? extinguishButton(actor) : "");
   await ChatMessage.create({ content, speaker: ChatMessage.getSpeaker({ actor }), whisper: cardWhisper(actor) });
 }
 
@@ -889,15 +935,14 @@ function damageNote({ raw, resisted, vulnerable }) {
  * @param {string} dealtKey - Given `name` and `total`.
  * @param {string} resistedKey - Given `name`.
  * @param {"ignite"|"burn"} kind
- * @param {{extinguish?:boolean, burnedOut?:boolean}} [options]
+ * @param {{extinguish?:boolean}} [options]
  */
-async function postResult(actor, result, dealtKey, resistedKey, kind, { extinguish = false, burnedOut = false } = {}) {
+async function postResult(actor, result, dealtKey, resistedKey, kind, { extinguish = false } = {}) {
   const name = `<strong>${actor.name}</strong>`;
   const dealt = result.total > 0;
-  let text = dealt
+  const text = dealt
     ? game.i18n.format(dealtKey, { name, total: result.total })
     : game.i18n.format(resistedKey, { name });
-  if (burnedOut) text += " " + game.i18n.localize("BLD.Burning.BurnsOut");
   await postCard(actor, text, dealt ? kind : "resist", damageNote(result), { extinguish });
 }
 
@@ -982,8 +1027,7 @@ function fighting(actor) {
 }
 
 /**
- * The Extinguish outcome card: what the roll beat and what still burns, with a Put Out button
- * when it beat anything. Nothing is removed until that button is clicked.
+ * The Extinguish outcome card: what the roll beat and what still burns.
  *
  * @param {Actor} actor
  * @param {Roll} roll
@@ -993,50 +1037,35 @@ async function postExtinguishCard(actor, roll) {
   const total = roll.total;
   const natural = Number.isFinite(roll.natural) ? roll.natural : null;
 
-  const stored = getStoredInstances(actor);
-  const beaten = stored.filter((i) => saveBeats(i, total, natural));
-  const remaining = [...stored.filter((i) => !beaten.includes(i)), ...getBuffInstances(actor)];
-  const list = (insts) => `<ul>${insts.map((i) => `<li>${instanceLine(i)}</li>`).join("")}</ul>`;
-
-  let body;
-  if (!beaten.length) {
-    body = `<p><i class="fa-solid fa-fire"></i> ${game.i18n.format("BLD.Burning.ExtinguishCard.Fails", { name, total })}</p>`;
-  } else {
-    body = `<p><i class="fa-solid fa-fire-extinguisher"></i> ${game.i18n.format("BLD.Burning.ExtinguishCard.Beats", { name, total })}</p>
-    ${list(beaten)}`;
-    if (remaining.length) body += `<p>${game.i18n.localize("BLD.Burning.ExtinguishCard.Remains")}</p>${list(remaining)}`;
-    body += `<button type="button" class="pf1-burning-putout">
-      <i class="fa-solid fa-fire-extinguisher"></i> ${game.i18n.format("BLD.Burning.Card.PutOutButton", { n: beaten.length })}
-    </button>`;
-  }
-
-  await ChatMessage.create({
-    content: `<div class="pf1-burning-card pf1-burning-extinguish">${body}</div>`,
-    speaker: ChatMessage.getSpeaker({ actor }),
-    whisper: cardWhisper(actor),
-    flags: { [MODULE_ID]: { extinguish: { actorUuid: actor.uuid, ids: beaten.map((i) => i.id), done: !beaten.length } } },
-  });
+  const beaten = getStoredInstances(actor).filter((i) => saveBeats(i, total, natural));
+  if (beaten.length) return postPutOutCard(actor, beaten, game.i18n.format("BLD.Burning.ExtinguishCard.Beats", { name, total }));
+  await postCard(actor, game.i18n.format("BLD.Burning.ExtinguishCard.Fails", { name, total }), "burn");
 }
 
 /**
- * The Put Out button, on an Extinguish card.
+ * Post a card offering to put out the fires a save beat. Nothing is removed until its Put Out
+ * button is clicked, and Undo then lights them again.
  *
- * @param {HTMLButtonElement} button
+ * @param {Actor} actor
+ * @param {Instance[]} beaten
+ * @param {string} lead - Full localized sentence.
  */
-async function onPutOutClick(button) {
-  const message = game.messages.get(button.closest("[data-message-id]")?.dataset.messageId);
-  const data = message?.getFlag(MODULE_ID, "extinguish");
-  if (!data || data.done) return;
+async function postPutOutCard(actor, beaten, lead) {
+  const ids = beaten.map((i) => i.id);
+  const remaining = getInstances(actor).filter((i) => !ids.includes(i.id));
+  const list = (insts) => `<ul>${insts.map((i) => `<li>${instanceLine(i)}</li>`).join("")}</ul>`;
 
-  const actor = resolveActor(data.actorUuid);
-  if (!actor?.isOwner) {
-    ui.notifications.warn(game.i18n.format("BLD.Burning.NoControl", { name: actor?.name ?? "" }));
-    return;
-  }
-  if (lockButton(button, "putout") === null) return;
+  let body = `<p><i class="fa-solid fa-fire-extinguisher"></i> ${lead}</p>${list(beaten)}`;
+  if (remaining.length) body += `<p>${game.i18n.localize("BLD.Burning.ExtinguishCard.Remains")}</p>${list(remaining)}`;
+  body += toggleButton(game.i18n.format("BLD.Burning.Card.PutOutButton", { n: beaten.length }), "fa-fire-extinguisher");
 
-  if (isActiveGM()) await putOut(message);
-  else game.socket.emit(SOCKET, { action: "burnPutOut", messageId: message.id });
+  const content = `<div class="pf1-burning-card pf1-burning-extinguish">${body}</div>`;
+  await ChatMessage.create({
+    content,
+    speaker: ChatMessage.getSpeaker({ actor }),
+    whisper: cardWhisper(actor),
+    flags: toggleFlags({ kind: "burning", actor, ids, open: content }),
+  });
 }
 
 /**
@@ -1103,12 +1132,11 @@ async function onExtinguishClick(button) {
  * @param {MouseEvent} event
  */
 function onCardClick(event) {
-  const button = event.target.closest?.("button.pf1-burning-save, button.pf1-burning-extinguish, button.pf1-burning-putout");
+  const button = event.target.closest?.("button.pf1-burning-save, button.pf1-burning-extinguish");
   if (!button) return;
   event.preventDefault();
   event.stopPropagation();
   if (button.classList.contains("pf1-burning-save")) onFreeSaveClick(button);
-  else if (button.classList.contains("pf1-burning-putout")) onPutOutClick(button);
   else onExtinguishClick(button);
 }
 
@@ -1174,7 +1202,6 @@ async function onUpdateCombat(combat, changed, options) {
  */
 function onSocket(data) {
   if (!isActiveGM()) return;
-  if (data.action === "burnPutOut") return void putOut(game.messages.get(data.messageId));
   const actor = resolveActor(data.actorUuid);
   if (!actor) return;
   if (data.action === "burn") _applyLocal(actor, data.payload ?? { form: FORM_CATCH });

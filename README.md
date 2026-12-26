@@ -92,7 +92,7 @@ Two exceptions: a deep bleed, below, and bleed supplied by a buff, which ends wh
 
 *"Bleed damage can be stopped with a DC 15 Heal check or through the application of any magical healing."*
 
-**Restoring a bleeding creature's hit points ends its bleeding automatically** — a cure spell, a potion, channelled energy, the Apply Healing button on a chat card, another module's automation, any of it. A short chat card says so, and the condition comes off with the last effect. Controlled by the **Healing stops bleed** setting (world scope, on by default).
+**Restoring a bleeding creature's hit points ends its bleeding automatically** — a cure spell, a potion, channelled energy, the Apply Healing button on a chat card, another module's automation, any of it. A short chat card says so, and the condition comes off with the last effect. **Undo** on the card brings the same bleeds back. Controlled by the **Healing stops bleed** setting (world scope, on by default).
 
 **Hand-edited hit points don't count.** Typing a number into the sheet's HP field, or into the token's health bar, leaves the bleeding exactly where it was. That's not a special case anyone had to guess at: every real healing effect in PF1 goes through the system's damage-application pipeline, and neither of those two do — the sheet writes the actor directly and the health bar has its own path. A GM correcting a number is book-keeping, not treatment.
 
@@ -317,9 +317,9 @@ The condition's right-click duration on the actor sheet does nothing for burning
 
 At the **start** of the burning creature's turn a card lists what's burning it, with an **Extinguish** button.
 
-- **Catching fire gets a free save.** A DC 15 Reflex save, through a PF1 Roll Requests card when that module is installed, otherwise a **Reflex Save** button on the same card. Success puts that fire out.
+- **Catching fire gets a free save.** A DC 15 Reflex save, through a PF1 Roll Requests card when that module is installed, otherwise a **Reflex Save** button on the same card. A success posts a card that can put that fire out.
 - **Extinguish** is the creature dropping and rolling, or smothering the flames: a **full-round action**, Reflex at **+4**. It's a normal Reflex save, with the roll dialog (even for a GM rolling an NPC), the system's chat card and the dice. Usable once per turn, on the creature's own turn. It's a burn's only way out before its time runs down.
-- **The save doesn't put anything out by itself.** A card follows it, listing which fires the roll beats and which still burn, with a **Put out** button. Click it to remove them, or don't if the GM rules otherwise.
+- **Neither save puts anything out by itself.** A card follows it, listing which fires the roll beats and which still burn, with a **Put out** button. Click it before the turn ends, or don't if the GM rules otherwise. The button then becomes **Undo**, which lights the same fires again with the rounds they had left.
 
 At the **end** of the turn, whatever was burning at the start of it and is still burning deals its damage. A free save nobody rolled counts as failed, so burning never stalls waiting on a click. A fire that lands partway through a turn first burns at the end of the creature's next turn.
 
@@ -333,7 +333,7 @@ Burning stacks like bleed: every fire stays on the creature, under one burning c
 
 - **Only the fiercest deals damage each round.** Among the rolled fires, the one with the highest average is rolled; if a fixed amount (say a flat 5) is higher than that roll, the fixed amount is used instead.
 - **A save puts out only what it beats.** An Extinguish roll of 18 puts out a DC 15 and a DC 17, and leaves a DC 20 burning. To be rid of it entirely, beat the highest DC. A natural 20 puts out everything; a natural 1, nothing. The free save only ever puts out the caught fire.
-- **Each burn counts its own rounds**, losing one at the end of each of the creature's turns.
+- **Each burn counts its own rounds**, losing one at the end of each of the creature's turns. The card for a burn that runs out has an **Undo**, which gives it back its last round.
 - **Catching fire again** always deals its 1d6 immediately, but there's only ever one caught fire on a creature, so it doesn't double the damage or the saves afterward.
 
 ### Burning from a buff
@@ -348,7 +348,7 @@ A buff's burn deals nothing when it switches on, offers no save, and Extinguish 
 
 Burning damage is run through the target's fire defenses:
 
-- **Immune to fire**: it can't be set alight at all. The condition isn't applied and a chat card says so.
+- **Immune to fire**: it can't be set alight at all. The condition isn't applied and a chat card says so. A creature that becomes immune while burning keeps its fires but takes no damage from them, and their rounds keep counting down.
 - **Fire resistance**: subtracted from each round's damage. Resistances of the same type don't stack, so the **highest** applicable resistance is used, not the sum. Resistance that soaks the whole roll leaves the creature burning but unharmed; resisting flames isn't the same as putting them out.
 - **Vulnerable to fire**: the damage is increased by 50% (rounded down), then resistance is subtracted from that.
 

@@ -25,7 +25,8 @@
  */
 
 import { MODULE_ID, healingRefusedBy, cardWhisper } from "./dot-common.mjs";
-import { BleedAPI, deepStateOf } from "./bleed.mjs";
+import { BleedAPI, deepStateOf, getStoredEffects, writeEffects } from "./bleed.mjs";
+import { closedContent, registerCardToggle, toggleButton, toggleFlags } from "./card-toggle.mjs";
 
 const SETTING_HEALING = "healingStopsBleed";
 
@@ -84,18 +85,52 @@ function restoresHitPoints(actor, options) {
 }
 
 /**
- * Announce that the bleeding stopped, so an effect vanishing off the condition tooltip isn't
- * something the table has to notice for itself.
+ * One bleed card's content.
+ *
+ * @param {string} text - Full localized sentence.
+ * @param {string} icon - Font Awesome class.
+ * @returns {string}
+ */
+function cardContent(text, icon) {
+  return `<div class="pf1-bleed-card pf1-bleed-healed">
+    <p><i class="fa-solid ${icon}"></i> ${text}</p>
+  </div>`;
+}
+
+registerCardToggle("bleed", {
+  end: async (actor, ids) => {
+    const effects = getStoredEffects(actor);
+    const removed = effects.filter((e) => ids.includes(e.id));
+    if (removed.length) await writeEffects(actor, effects.filter((e) => !ids.includes(e.id)));
+    return removed;
+  },
+  restore: async (actor, removed) => {
+    const effects = getStoredEffects(actor);
+    const back = removed.filter((r) => !effects.some((e) => e.id === r.id));
+    if (back.length) await writeEffects(actor, [...effects, ...back]);
+  },
+  closed: (actor, removed) => {
+    const key = removed.length ? "BLD.Healing.Stops" : "BLD.Healing.AlreadyStopped";
+    return cardContent(game.i18n.format(key, { name: `<strong>${actor.name}</strong>` }), "fa-bandage");
+  },
+});
+
+/**
+ * Announce that the bleeding stopped, with an Undo that brings the same bleeds back.
  *
  * @param {Actor} actor
- * @param {number} count
+ * @param {object[]} removed
  */
-async function postCard(actor, count) {
-  const text = game.i18n.format("BLD.Healing.Stops", { name: `<strong>${actor.name}</strong>`, count });
-  const content = `<div class="pf1-bleed-card pf1-bleed-healed">
-    <p><i class="fa-solid fa-bandage"></i> ${text}</p>
-  </div>`;
-  await ChatMessage.create({ content, speaker: ChatMessage.getSpeaker({ actor }), whisper: cardWhisper(actor) });
+async function postCard(actor, removed) {
+  const open =
+    cardContent(game.i18n.format("BLD.Healing.Continues", { name: `<strong>${actor.name}</strong>` }), "fa-droplet") +
+    toggleButton(game.i18n.localize("BLD.Healing.StopButton"), "fa-bandage");
+  await ChatMessage.create({
+    content: closedContent("bleed", actor, removed),
+    speaker: ChatMessage.getSpeaker({ actor }),
+    whisper: cardWhisper(actor),
+    flags: toggleFlags({ kind: "bleed", actor, ids: removed.map((e) => e.id), open, removed }),
+  });
 }
 
 /**
@@ -113,7 +148,7 @@ async function stopBleeding(actor) {
   if (!removable.length) return;
 
   await BleedAPI.clear(actor);
-  await postCard(actor, removable.length);
+  await postCard(actor, removable);
 }
 
 /* -------------------------------------------- *

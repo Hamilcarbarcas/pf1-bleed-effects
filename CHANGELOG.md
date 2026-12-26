@@ -10,6 +10,9 @@
 ## [Unreleased]
 
 ### Changed
+- **A made burning save no longer puts the fire out by itself.** The free save now posts the same card as Extinguish, with a **Put out** button. Untested in Foundry.
+- **A burn running out can be undone** from its card, and becoming immune to fire no longer deletes the fires already burning: they deal nothing while the immunity lasts. Untested in Foundry.
+- **Put out and "healing stops bleed" can be undone.** **Undo** on the card brings back exactly what was removed, and the card can then end it again. Untested in Foundry.
 - **Burning comes in two forms.** *Catching fire* is what you get with no configuration (the token HUD, the sheet, a bare `@Burning`, the API with no options): 1d6 the moment it lands, a free DC 15 Reflex save at the start of each turn, 1d6 each round until put out. A *burn* is what you get by giving any of damage, duration or DC (`@Burning[damage=2d6;duration=1d4;dc=17]`, the API, astora-mod's Buff Delivery): its own damage, a set number of rounds or until put out, nothing on landing, and no free save.
 - **Burning damage lands at the end of the creature's turn**, not on a failed save. A fire that lands partway through a turn first burns at the end of the next one.
 - **Burning stacks like bleed.** Every fire stays on the creature under one condition; only the fiercest deals damage each round (highest average among rolled fires, or a higher fixed amount); a save puts out only the fires it beats; each burn counts its own rounds. Catching fire again deals its 1d6 again but never adds a second caught fire.
